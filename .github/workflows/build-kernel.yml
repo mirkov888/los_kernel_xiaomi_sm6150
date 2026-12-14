@@ -1,30 +1,5 @@
 name: Mora Kernel (sweet2/k6a)
 
-# Build Mora Kernel untuk Redmi Note 12 Pro 4G (sweet2/sweet_k6a).
-# Basis: fork mirkov888/los_kernel_xiaomi_sm6150 branch 23.2
-# (kernel MiDoNaSR berbasis LineageOS, 4.14.357-openela, sweet_defconfig).
-# Turunan dari .github/workflows/build.yml bawaan source ("Start Reforge"),
-# dibuat non-interaktif: AOSP + fragment mora.config.
-#
-# Dua varian root, dipilih saat Run workflow:
-# - ksu-next (default): KernelSU-Next v4.1.0 + SuSFS vendored di tree,
-#   tanpa langkah integrasi. Ini jalur utama yang sudah terbukti build.
-# - kazesu: drivers/kernelsu vendored diganti KazeSU v4.3.0 (pin tag),
-#   manual hook, SuSFS mati. Lihat KAZESU.md di repo persiapan.
-# - diagnostik: sama persis ksu-next, TAPI tanpa fragment mora.config
-#   (sweet_defconfig murni bawaan MiDoNaSR) dan tanpa dtbo.img di zip
-#   (dtbo di perangkat tidak disentuh). Untuk membedah bootloop build #1:
-#   kalau ini boot, tersangka adalah mora.config atau dtbo; kalau tetap
-#   bootloop, basis kernelnya yang tidak cocok dengan ROM.
-#   CATATAN: diagnostik masih membawa dtb.img dan sed dimensi panel AOSP,
-#   jadi belum 100% murni.
-# - mora-nodtbo: mora.config DITERAPKAN, dtbo TIDAK dikemas. Kalau
-#   diagnostik boot tapi ini bootloop -> mora.config tersangkanya.
-#   Kalau ini boot -> dtbo build #1 tersangkanya.
-# - diagnostik-nodtb: paling murni: tanpa mora.config, tanpa dtbo,
-#   tanpa dtb.img, tanpa sed panel. Dipakai kalau diagnostik bootloop.
-# Push ke branch mora selalu build varian ksu-next.
-
 on:
   workflow_dispatch:
     inputs:
@@ -53,8 +28,6 @@ jobs:
       - name: Checkout kernel source
         uses: actions/checkout@v5
         with:
-          # workflow_dispatch selalu build branch 23.2 (default branch);
-          # push ke branch mora build branch itu sendiri.
           ref: ${{ github.event_name == 'push' && github.ref || '23.2' }}
           submodules: recursive
           fetch-depth: 1
@@ -91,10 +64,6 @@ jobs:
 
       - name: Fetch toolchain (AOSP clang, pinned)
         run: |
-          # Sama seperti pilihan default CI bawaan (AOSP-Clang dari mirror
-          # bachnxuan/aosp_clang_mirror), tapi di-pin ke rilis yang terverifikasi
-          # ada pada 2026-12-14, bukan floating "latest".
-          # Ukuran unduhan ~1,2 GB.
           mkdir -p clang
           curl -L "https://github.com/bachnxuan/aosp_clang_mirror/releases/download/clang-r639965-17033917/clang-r639965.tar.gz" -o clang.tar.gz
           tar -C clang -xf clang.tar.gz
@@ -106,13 +75,6 @@ jobs:
       - name: Integrate KazeSU (variant kazesu only)
         if: env.VARIANT == 'kazesu'
         run: |
-          # Ganti KernelSU-Next vendored dengan KazeSU v4.3.0 (pin tag,
-          # tag terbaru per 2026-12-14). Sengaja clone langsung dari
-          # github.com/KazeSU/KazeSU, bukan setup.sh resmi yang clone
-          # dari mirror git.zako.shirkneko.top:20004. Hasil akhirnya sama:
-          # KernelSU/ di root tree + symlink drivers/kernelsu.
-          # Wiring drivers/Makefile + drivers/Kconfig sudah ada di tree
-          # dan tidak diubah.
           test -f kazesu.config || { echo "::error::kazesu.config tidak ada di root repo."; exit 1; }
           test -f kazesu-hooks.patch || { echo "::error::kazesu-hooks.patch tidak ada di root repo."; exit 1; }
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
@@ -121,12 +83,9 @@ jobs:
           git clone --depth 1 --branch v4.3.0 https://github.com/KazeSU/KazeSU.git KernelSU
           ln -s ../KernelSU/kernel drivers/kernelsu
           test -e drivers/kernelsu/Kconfig
-          # Hook yang belum ada di tree (newfstat_ret, fstat64_ret,
-          # sys_reboot); tanpa ini manual_hook_check.mk menggagalkan build.
           git apply --check kazesu-hooks.patch
           git apply kazesu-hooks.patch
           grep -rn 'ksu_handle_newfstat_ret\|ksu_handle_fstat64_ret\|ksu_handle_sys_reboot' fs/stat.c kernel/reboot.c | head
-
 
       - name: Integrate FinaSU (variant finasu only)
         if: env.VARIANT == 'finasu'
@@ -136,6 +95,7 @@ jobs:
           grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           rm -rf drivers/kernelsu
           git clone --branch v2.0.4 https://github.com/LyraVoid/FinaSU.git FinaSU
+          if [ -f finasu-compat.patch ]; then git -C FinaSU apply ../finasu-compat.patch; fi
           ln -s ../FinaSU/kernel drivers/kernelsu
           test -e drivers/kernelsu/Kconfig
           grep -E 'KSU_EXPECTED_SIZE|KSU_EXPECTED_HASH' drivers/kernelsu/Kbuild | head
@@ -143,7 +103,6 @@ jobs:
       - name: Apply AOSP panel dimensions
         if: env.VARIANT != 'diagnostik-nodtb'
         run: |
-          # Sama seperti build.yml MiDoNaSR untuk varian AOSP (69x156).
           for f in \
             arch/arm64/boot/dts/qcom/xiaomi/sweet/dsi-panel-k6-38-0e-0b-fhd-dsc-video.dtsi \
             arch/arm64/boot/dts/qcom/xiaomi/sweet/dsi-panel-k6-38-0c-0a-fhd-dsc-video.dtsi; do
@@ -194,20 +153,20 @@ jobs:
           }
           if [ "$VARIANT" = "kazesu" ]; then
             grep -qx 'CONFIG_KSU_MANUAL_HOOK=y' out/.config || {
-              echo "::error::Varian kazesu harus manual hook (tamper/tracepoint tidak jalan di non-GKI 4.14)."
+              echo "::error::Varian kazesu harus manual hook."
               exit 1
             }
             if grep -qx 'CONFIG_KSU_SUSFS=y' out/.config; then
-              echo "::error::CONFIG_KSU_SUSFS=y masih aktif di varian kazesu, choice hook akan bentrok."
+              echo "::error::CONFIG_KSU_SUSFS=y masih aktif di varian kazesu."
               exit 1
             fi
             if grep -qx 'CONFIG_KSU_TAMPER_SYSCALL_TABLE=y' out/.config; then
-              echo "::error::CONFIG_KSU_TAMPER_SYSCALL_TABLE=y masih aktif, Kbuild KazeSU menolaknya di non-GKI."
+              echo "::error::CONFIG_KSU_TAMPER_SYSCALL_TABLE=y masih aktif."
               exit 1
             fi
           elif [ "$VARIANT" = "finasu" ]; then
             grep -qx 'CONFIG_KSU_HOOK_TRACEPOINT=y' out/.config || {
-              echo "::error::Varian finasu build pertama harus backend tracepoint."
+              echo "::error::Varian finasu harus backend tracepoint."
               exit 1
             }
             grep -qx 'CONFIG_KSU_SUSFS=y' out/.config || {
@@ -252,7 +211,6 @@ jobs:
 
       - name: Verify kernel images
         run: |
-          # Varian tanpa dtbo/dtbo tidak wajib punya file itu.
           FILES="Image.gz dtb.img"
           if [ "$VARIANT" = "diagnostik-nodtb" ]; then
             FILES="Image.gz"
@@ -271,10 +229,7 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/MiDoNaSR545/Anykernel3 AnyKernel3
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
-          if [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "mora-nodtbo" ] || [ "$VARIANT" = "diagnostik-nodtb" ]; then
-            # dtbo di perangkat TIDAK disentuh: jangan kemas dtbo.img,
-            # dan hapus kalau template AnyKernel3 membawa file bawaannya.
-            # AnyKernel3 hanya mem-flash dtbo kalau file-nya ada di zip.
+          if [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "mora-nodtbo" ] || [ "$VARIANT" = "diagnostik-nodtb" ] || [ "$VARIANT" = "finasu" ] || [ "$VARIANT" = "kazesu" ]; then
             rm -f AnyKernel3/dtbo.img
             echo "Varian $VARIANT: dtbo.img sengaja tidak dikemas."
           else
@@ -295,7 +250,7 @@ jobs:
           sha256sum ${ZIP_PREFIX}-*.zip
           echo "Isi zip:"
           unzip -l ${ZIP_PREFIX}-*.zip | grep -E 'Image|dtb' || true
-          if { [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "mora-nodtbo" ] || [ "$VARIANT" = "diagnostik-nodtb" ] || [ "$VARIANT" = "finasu" ]; } && unzip -l ${ZIP_PREFIX}-*.zip | grep -q 'dtbo\.img'; then
+          if { [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "mora-nodtbo" ] || [ "$VARIANT" = "diagnostik-nodtb" ] || [ "$VARIANT" = "finasu" ] || [ "$VARIANT" = "kazesu" ]; } && unzip -l ${ZIP_PREFIX}-*.zip | grep -q 'dtbo\.img'; then
             echo "::error::dtbo.img masih ada di zip varian tanpa dtbo."
             exit 1
           fi
