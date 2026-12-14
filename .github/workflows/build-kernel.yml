@@ -16,6 +16,13 @@ name: Mora Kernel (sweet2/k6a)
 #   (dtbo di perangkat tidak disentuh). Untuk membedah bootloop build #1:
 #   kalau ini boot, tersangka adalah mora.config atau dtbo; kalau tetap
 #   bootloop, basis kernelnya yang tidak cocok dengan ROM.
+#   CATATAN: diagnostik masih membawa dtb.img dan sed dimensi panel AOSP,
+#   jadi belum 100% murni.
+# - mora-nodtbo: mora.config DITERAPKAN, dtbo TIDAK dikemas. Kalau
+#   diagnostik boot tapi ini bootloop -> mora.config tersangkanya.
+#   Kalau ini boot -> dtbo build #1 tersangkanya.
+# - diagnostik-nodtb: paling murni: tanpa mora.config, tanpa dtbo,
+#   tanpa dtb.img, tanpa sed panel. Dipakai kalau diagnostik bootloop.
 # Push ke branch mora selalu build varian ksu-next.
 
 on:
@@ -28,6 +35,8 @@ on:
           - ksu-next
           - kazesu
           - diagnostik
+          - mora-nodtbo
+          - diagnostik-nodtb
         default: ksu-next
   push:
     branches: ["mora"]
@@ -59,6 +68,12 @@ jobs:
           elif [ "$VARIANT" = "diagnostik" ]; then
             echo "ZIP_PREFIX=MoraKernel-DIAGNOSTIK-sweet2" >> "$GITHUB_ENV"
             echo "KERNEL_STRING=Mora Kernel DIAGNOSTIK (tanpa mora.config, tanpa dtbo) for sweet2" >> "$GITHUB_ENV"
+          elif [ "$VARIANT" = "mora-nodtbo" ]; then
+            echo "ZIP_PREFIX=MoraKernel-MORA-NODTBO-sweet2" >> "$GITHUB_ENV"
+            echo "KERNEL_STRING=Mora Kernel MORA-NODTBO (mora.config, tanpa dtbo) for sweet2" >> "$GITHUB_ENV"
+          elif [ "$VARIANT" = "diagnostik-nodtb" ]; then
+            echo "ZIP_PREFIX=MoraKernel-DIAGNOSTIK-NODTB-sweet2" >> "$GITHUB_ENV"
+            echo "KERNEL_STRING=Mora Kernel DIAGNOSTIK-NODTB (murni, tanpa dtb/dtbo) for sweet2" >> "$GITHUB_ENV"
           else
             echo "ZIP_PREFIX=MoraKernel-sweet2" >> "$GITHUB_ENV"
             echo "KERNEL_STRING=Mora Kernel for sweet2 (Redmi Note 12 Pro 4G)" >> "$GITHUB_ENV"
@@ -109,6 +124,7 @@ jobs:
           grep -rn 'ksu_handle_newfstat_ret\|ksu_handle_fstat64_ret\|ksu_handle_sys_reboot' fs/stat.c kernel/reboot.c | head
 
       - name: Apply AOSP panel dimensions
+        if: env.VARIANT != 'diagnostik-nodtb'
         run: |
           # Sama seperti build.yml MiDoNaSR untuk varian AOSP (69x156).
           for f in \
@@ -128,7 +144,7 @@ jobs:
           export ARCH=arm64 SUBARCH=arm64
           export PATH="$CLANG_PATH/bin:$PATH"
           make O=out ARCH=arm64 sweet_defconfig
-          if [ "$VARIANT" = "diagnostik" ]; then
+          if [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "diagnostik-nodtb" ]; then
             echo "Varian diagnostik: mora.config SENGAJA tidak diterapkan, sweet_defconfig murni."
           elif [ -f mora.config ]; then
             echo "Menerapkan mora.config..."
@@ -193,9 +209,11 @@ jobs:
 
       - name: Verify kernel images
         run: |
-          # Varian diagnostik tidak mengemas dtbo.img, jadi tidak wajib ada.
+          # Varian tanpa dtbo/dtbo tidak wajib punya file itu.
           FILES="Image.gz dtb.img"
-          if [ "$VARIANT" != "diagnostik" ]; then
+          if [ "$VARIANT" = "diagnostik-nodtb" ]; then
+            FILES="Image.gz"
+          elif [ "$VARIANT" != "diagnostik" ] && [ "$VARIANT" != "mora-nodtbo" ]; then
             FILES="Image.gz dtbo.img dtb.img"
           fi
           for file in $FILES; do
@@ -210,16 +228,21 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/MiDoNaSR545/Anykernel3 AnyKernel3
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
-          if [ "$VARIANT" = "diagnostik" ]; then
+          if [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "mora-nodtbo" ] || [ "$VARIANT" = "diagnostik-nodtb" ]; then
             # dtbo di perangkat TIDAK disentuh: jangan kemas dtbo.img,
             # dan hapus kalau template AnyKernel3 membawa file bawaannya.
             # AnyKernel3 hanya mem-flash dtbo kalau file-nya ada di zip.
             rm -f AnyKernel3/dtbo.img
-            echo "Varian diagnostik: dtbo.img sengaja tidak dikemas."
+            echo "Varian $VARIANT: dtbo.img sengaja tidak dikemas."
           else
             cp out/arch/arm64/boot/dtbo.img AnyKernel3/dtbo.img
           fi
-          cp out/arch/arm64/boot/dtb.img AnyKernel3/dtb.img
+          if [ "$VARIANT" = "diagnostik-nodtb" ]; then
+            rm -f AnyKernel3/dtb.img
+            echo "Varian diagnostik-nodtb: dtb.img sengaja tidak dikemas."
+          else
+            cp out/arch/arm64/boot/dtb.img AnyKernel3/dtb.img
+          fi
           sed -i "s/^kernel.string=.*/kernel.string=${KERNEL_STRING}/" AnyKernel3/anykernel.sh
           grep -E 'device.name|kernel.string' AnyKernel3/anykernel.sh
           cd AnyKernel3
@@ -229,8 +252,12 @@ jobs:
           sha256sum ${ZIP_PREFIX}-*.zip
           echo "Isi zip:"
           unzip -l ${ZIP_PREFIX}-*.zip | grep -E 'Image|dtb' || true
-          if [ "$VARIANT" = "diagnostik" ] && unzip -l ${ZIP_PREFIX}-*.zip | grep -q 'dtbo\.img'; then
-            echo "::error::dtbo.img masih ada di zip diagnostik."
+          if { [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "mora-nodtbo" ] || [ "$VARIANT" = "diagnostik-nodtb" ]; } && unzip -l ${ZIP_PREFIX}-*.zip | grep -q 'dtbo\.img'; then
+            echo "::error::dtbo.img masih ada di zip varian tanpa dtbo."
+            exit 1
+          fi
+          if [ "$VARIANT" = "diagnostik-nodtb" ] && unzip -l ${ZIP_PREFIX}-*.zip | grep -q 'dtb\.img'; then
+            echo "::error::dtb.img masih ada di zip diagnostik-nodtb."
             exit 1
           fi
 
