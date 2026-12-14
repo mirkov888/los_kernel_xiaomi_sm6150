@@ -11,6 +11,11 @@ name: Mora Kernel (sweet2/k6a)
 #   tanpa langkah integrasi. Ini jalur utama yang sudah terbukti build.
 # - kazesu: drivers/kernelsu vendored diganti KazeSU v4.3.0 (pin tag),
 #   manual hook, SuSFS mati. Lihat KAZESU.md di repo persiapan.
+# - diagnostik: sama persis ksu-next, TAPI tanpa fragment mora.config
+#   (sweet_defconfig murni bawaan MiDoNaSR) dan tanpa dtbo.img di zip
+#   (dtbo di perangkat tidak disentuh). Untuk membedah bootloop build #1:
+#   kalau ini boot, tersangka adalah mora.config atau dtbo; kalau tetap
+#   bootloop, basis kernelnya yang tidak cocok dengan ROM.
 # Push ke branch mora selalu build varian ksu-next.
 
 on:
@@ -22,6 +27,7 @@ on:
         options:
           - ksu-next
           - kazesu
+          - diagnostik
         default: ksu-next
   push:
     branches: ["mora"]
@@ -50,6 +56,9 @@ jobs:
           if [ "$VARIANT" = "kazesu" ]; then
             echo "ZIP_PREFIX=MoraKernel-KazeSU-sweet2" >> "$GITHUB_ENV"
             echo "KERNEL_STRING=Mora Kernel KazeSU for sweet2 (Redmi Note 12 Pro 4G)" >> "$GITHUB_ENV"
+          elif [ "$VARIANT" = "diagnostik" ]; then
+            echo "ZIP_PREFIX=MoraKernel-DIAGNOSTIK-sweet2" >> "$GITHUB_ENV"
+            echo "KERNEL_STRING=Mora Kernel DIAGNOSTIK (tanpa mora.config, tanpa dtbo) for sweet2" >> "$GITHUB_ENV"
           else
             echo "ZIP_PREFIX=MoraKernel-sweet2" >> "$GITHUB_ENV"
             echo "KERNEL_STRING=Mora Kernel for sweet2 (Redmi Note 12 Pro 4G)" >> "$GITHUB_ENV"
@@ -119,7 +128,9 @@ jobs:
           export ARCH=arm64 SUBARCH=arm64
           export PATH="$CLANG_PATH/bin:$PATH"
           make O=out ARCH=arm64 sweet_defconfig
-          if [ -f mora.config ]; then
+          if [ "$VARIANT" = "diagnostik" ]; then
+            echo "Varian diagnostik: mora.config SENGAJA tidak diterapkan, sweet_defconfig murni."
+          elif [ -f mora.config ]; then
             echo "Menerapkan mora.config..."
             scripts/kconfig/merge_config.sh -m -O out out/.config mora.config
             make O=out ARCH=arm64 olddefconfig
@@ -182,7 +193,12 @@ jobs:
 
       - name: Verify kernel images
         run: |
-          for file in Image.gz dtbo.img dtb.img; do
+          # Varian diagnostik tidak mengemas dtbo.img, jadi tidak wajib ada.
+          FILES="Image.gz dtb.img"
+          if [ "$VARIANT" != "diagnostik" ]; then
+            FILES="Image.gz dtbo.img dtb.img"
+          fi
+          for file in $FILES; do
             if [ ! -f "out/arch/arm64/boot/$file" ]; then
               echo "::error::Missing: out/arch/arm64/boot/$file"
               exit 1
@@ -194,7 +210,15 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/MiDoNaSR545/Anykernel3 AnyKernel3
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
-          cp out/arch/arm64/boot/dtbo.img AnyKernel3/dtbo.img
+          if [ "$VARIANT" = "diagnostik" ]; then
+            # dtbo di perangkat TIDAK disentuh: jangan kemas dtbo.img,
+            # dan hapus kalau template AnyKernel3 membawa file bawaannya.
+            # AnyKernel3 hanya mem-flash dtbo kalau file-nya ada di zip.
+            rm -f AnyKernel3/dtbo.img
+            echo "Varian diagnostik: dtbo.img sengaja tidak dikemas."
+          else
+            cp out/arch/arm64/boot/dtbo.img AnyKernel3/dtbo.img
+          fi
           cp out/arch/arm64/boot/dtb.img AnyKernel3/dtb.img
           sed -i "s/^kernel.string=.*/kernel.string=${KERNEL_STRING}/" AnyKernel3/anykernel.sh
           grep -E 'device.name|kernel.string' AnyKernel3/anykernel.sh
@@ -203,6 +227,12 @@ jobs:
           cd ..
           ls -la ${ZIP_PREFIX}-*.zip
           sha256sum ${ZIP_PREFIX}-*.zip
+          echo "Isi zip:"
+          unzip -l ${ZIP_PREFIX}-*.zip | grep -E 'Image|dtb' || true
+          if [ "$VARIANT" = "diagnostik" ] && unzip -l ${ZIP_PREFIX}-*.zip | grep -q 'dtbo\.img'; then
+            echo "::error::dtbo.img masih ada di zip diagnostik."
+            exit 1
+          fi
 
       - name: Upload kernel zip
         uses: actions/upload-artifact@v5
