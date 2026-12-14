@@ -1,0 +1,79 @@
+Mora Kernel varian KazeSU: tambah manual hook yang belum ada di tree.
+
+Tree MiDoNaSR sudah punya ksu_handle_execveat (fs/exec.c),
+ksu_handle_faccessat (fs/open.c), ksu_handle_stat (fs/stat.c) dari
+integrasi KernelSU-Next. KazeSU manual-hook check
+(kernel/tools/manual_hook_check.mk) juga mewajibkan
+ksu_handle_newfstat_ret + ksu_handle_fstat64_ret (fs/stat.c) dan
+ksu_handle_sys_reboot (kernel/reboot.c); tanpa ketiganya compile
+gagal di tahap Kbuild. Pola patch mengikuti panduan manual-integrate
+ReSukiSU (garis keturunan yang sama). Semua terjaga
+#ifdef CONFIG_KSU_MANUAL_HOOK, simbol yang tidak ada di varian
+KernelSU-Next, jadi patch ini aman bahkan kalau ikut ter-commit.
+
+diff --git a/fs/stat.c b/fs/stat.c
+index 5e6c27f..680301b 100644
+--- a/fs/stat.c
++++ b/fs/stat.c
+@@ -393,6 +393,13 @@ extern int ksu_handle_stat(int *dfd, const char __user **filename_user,
+ 				int *flags);
+ #endif
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++extern void ksu_handle_newfstat_ret(unsigned int *fd, struct stat __user **statbuf_ptr);
++#if defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_COMPAT_STAT64)
++extern void ksu_handle_fstat64_ret(unsigned long *fd, struct stat64 __user **statbuf_ptr);
++#endif
++#endif
++
+ #if !defined(__ARCH_WANT_STAT64) || defined(__ARCH_WANT_SYS_NEWFSTATAT)
+ SYSCALL_DEFINE4(newfstatat, int, dfd, const char __user *, filename,
+ 		struct stat __user *, statbuf, int, flag)
+@@ -419,6 +426,10 @@ SYSCALL_DEFINE2(newfstat, unsigned int, fd, struct stat __user *, statbuf)
+ 	if (!error)
+ 		error = cp_new_stat(&stat, statbuf);
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++	ksu_handle_newfstat_ret(&fd, &statbuf);
++#endif
++
+ 	return error;
+ }
+ 
+@@ -539,6 +550,10 @@ SYSCALL_DEFINE2(fstat64, unsigned long, fd, struct stat64 __user *, statbuf)
+ 	if (!error)
+ 		error = cp_new_stat64(&stat, statbuf);
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++	ksu_handle_fstat64_ret(&fd, &statbuf);
++#endif
++
+ 	return error;
+ }
+ 
+diff --git a/kernel/reboot.c b/kernel/reboot.c
+index 2946ed1..3fd89fa 100644
+--- a/kernel/reboot.c
++++ b/kernel/reboot.c
+@@ -277,6 +277,10 @@ static DEFINE_MUTEX(reboot_mutex);
+  *
+  * reboot doesn't sync: do that yourself before calling this.
+  */
++#ifdef CONFIG_KSU_MANUAL_HOOK
++extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
++#endif
++
+ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+ 		void __user *, arg)
+ {
+@@ -284,6 +288,10 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+ 	char buffer[256];
+ 	int ret = 0;
+ 
++#ifdef CONFIG_KSU_MANUAL_HOOK
++	ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
++#endif
++
+ 	/* We only trust the superuser with rebooting the system. */
+ 	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
+ 		return -EPERM;
