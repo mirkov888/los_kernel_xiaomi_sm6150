@@ -10,6 +10,24 @@ index e20383c..558014d 100644
 +#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
  MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
  #endif
+diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c
+index 38d5835..22d5579 100644
+--- a/kernel/feature/kernel_umount.c
++++ b/kernel/feature/kernel_umount.c
+@@ -1,3 +1,4 @@
++#include <linux/ratelimit.h> /* MoraKernel compat: printk_ratelimited needs it on 4.14 */
+ #include <linux/sched.h>
+ #include <linux/slab.h>
+ #include <linux/task_work.h>
+diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
+index c504ad6..1b50b6d 100644
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -1,3 +1,4 @@
++#include <linux/ratelimit.h> /* MoraKernel compat: printk_ratelimited needs it on 4.14 */
+ #include "selinux_hide.h"
+ #include "infra/symbol_resolver.h"
+ #include "linux/jump_label.h"
 diff --git a/kernel/hook/syscall_hook.h b/kernel/hook/syscall_hook.h
 index a3d79bb..cf63e41 100644
 --- a/kernel/hook/syscall_hook.h
