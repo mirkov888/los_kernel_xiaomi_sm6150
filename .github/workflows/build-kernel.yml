@@ -4,12 +4,25 @@ name: Mora Kernel (sweet2/k6a)
 # Basis: fork mirkov888/los_kernel_xiaomi_sm6150 branch 23.2
 # (kernel MiDoNaSR berbasis LineageOS, 4.14.357-openela, sweet_defconfig).
 # Turunan dari .github/workflows/build.yml bawaan source ("Start Reforge"),
-# dibuat non-interaktif satu varian: AOSP + fragment mora.config.
-# KernelSU-Next + SuSFS sudah terintegrasi di tree (CONFIG_KSU=y),
-# jadi tidak ada langkah integrasi KernelSU di sini.
+# dibuat non-interaktif: AOSP + fragment mora.config.
+#
+# Dua varian root, dipilih saat Run workflow:
+# - ksu-next (default): KernelSU-Next v4.1.0 + SuSFS vendored di tree,
+#   tanpa langkah integrasi. Ini jalur utama yang sudah terbukti build.
+# - kazesu: drivers/kernelsu vendored diganti KazeSU v4.3.0 (pin tag),
+#   manual hook, SuSFS mati. Lihat KAZESU.md di repo persiapan.
+# Push ke branch mora selalu build varian ksu-next.
 
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: "Varian root"
+        type: choice
+        options:
+          - ksu-next
+          - kazesu
+        default: ksu-next
   push:
     branches: ["mora"]
 
@@ -17,6 +30,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      VARIANT: ${{ inputs.variant || 'ksu-next' }}
 
     steps:
       - name: Checkout kernel source
@@ -28,9 +43,17 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Prepare timezone
+      - name: Prepare timezone and names
         run: |
           echo "BUILD_TIME=$(TZ=Asia/Jakarta date '+%Y%m%d-%H%M')" >> "$GITHUB_ENV"
+          echo "Varian: $VARIANT"
+          if [ "$VARIANT" = "kazesu" ]; then
+            echo "ZIP_PREFIX=MoraKernel-KazeSU-sweet2" >> "$GITHUB_ENV"
+            echo "KERNEL_STRING=Mora Kernel KazeSU for sweet2 (Redmi Note 12 Pro 4G)" >> "$GITHUB_ENV"
+          else
+            echo "ZIP_PREFIX=MoraKernel-sweet2" >> "$GITHUB_ENV"
+            echo "KERNEL_STRING=Mora Kernel for sweet2 (Redmi Note 12 Pro 4G)" >> "$GITHUB_ENV"
+          fi
 
       - name: Install dependencies
         run: |
@@ -51,6 +74,30 @@ jobs:
           echo "CLANG_PATH=$GITHUB_WORKSPACE/clang" >> "$GITHUB_ENV"
           "$GITHUB_WORKSPACE/clang/bin/clang" --version | head -n 1
           "$GITHUB_WORKSPACE/clang/bin/ld.lld" --version | head -n 1
+
+      - name: Integrate KazeSU (variant kazesu only)
+        if: env.VARIANT == 'kazesu'
+        run: |
+          # Ganti KernelSU-Next vendored dengan KazeSU v4.3.0 (pin tag,
+          # tag terbaru per 2026-12-14). Sengaja clone langsung dari
+          # github.com/KazeSU/KazeSU, bukan setup.sh resmi yang clone
+          # dari mirror git.zako.shirkneko.top:20004. Hasil akhirnya sama:
+          # KernelSU/ di root tree + symlink drivers/kernelsu.
+          # Wiring drivers/Makefile + drivers/Kconfig sudah ada di tree
+          # dan tidak diubah.
+          test -f kazesu.config || { echo "::error::kazesu.config tidak ada di root repo."; exit 1; }
+          test -f kazesu-hooks.patch || { echo "::error::kazesu-hooks.patch tidak ada di root repo."; exit 1; }
+          grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
+          grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          rm -rf drivers/kernelsu
+          git clone --depth 1 --branch v4.3.0 https://github.com/KazeSU/KazeSU.git KernelSU
+          ln -s ../KernelSU/kernel drivers/kernelsu
+          test -e drivers/kernelsu/Kconfig
+          # Hook yang belum ada di tree (newfstat_ret, fstat64_ret,
+          # sys_reboot); tanpa ini manual_hook_check.mk menggagalkan build.
+          git apply --check kazesu-hooks.patch
+          git apply kazesu-hooks.patch
+          grep -rn 'ksu_handle_newfstat_ret\|ksu_handle_fstat64_ret\|ksu_handle_sys_reboot' fs/stat.c kernel/reboot.c | head
 
       - name: Apply AOSP panel dimensions
         run: |
@@ -79,11 +126,15 @@ jobs:
           else
             echo "::warning::mora.config tidak ada di root repo, build tanpa fragment Mora."
           fi
-          grep -E 'CONFIG_(LOCALVERSION|KSU|KSU_SUSFS|NET_SCH_FQ|DEFAULT_TCP_CONG|FORTIFY_SOURCE)=' out/.config || true
+          if [ "$VARIANT" = "kazesu" ]; then
+            echo "Menerapkan kazesu.config..."
+            scripts/kconfig/merge_config.sh -m -O out out/.config kazesu.config
+            make O=out ARCH=arm64 olddefconfig
+          fi
+          grep -E 'CONFIG_(LOCALVERSION|KSU|KSU_SUSFS|KSU_MANUAL_HOOK|KSU_TAMPER_SYSCALL_TABLE|KPROBES|NET_SCH_FQ|DEFAULT_TCP_CONG|FORTIFY_SOURCE)=' out/.config || true
 
-      - name: Verify KernelSU in final config
+      - name: Verify root in final config
         run: |
-          # KernelSU-Next vendored di drivers/kernelsu; root harus tetap jalan.
           test -e drivers/kernelsu/Kconfig || {
             echo "::error::drivers/kernelsu tidak ditemukan di tree ini."
             exit 1
@@ -92,7 +143,26 @@ jobs:
             echo "::error::CONFIG_KSU=y tidak ada di config final. Root akan hilang, build dibatalkan."
             exit 1
           }
-          grep -E '^CONFIG_KSU' out/.config
+          if [ "$VARIANT" = "kazesu" ]; then
+            grep -qx 'CONFIG_KSU_MANUAL_HOOK=y' out/.config || {
+              echo "::error::Varian kazesu harus manual hook (tamper/tracepoint tidak jalan di non-GKI 4.14)."
+              exit 1
+            }
+            if grep -qx 'CONFIG_KSU_SUSFS=y' out/.config; then
+              echo "::error::CONFIG_KSU_SUSFS=y masih aktif di varian kazesu, choice hook akan bentrok."
+              exit 1
+            fi
+            if grep -qx 'CONFIG_KSU_TAMPER_SYSCALL_TABLE=y' out/.config; then
+              echo "::error::CONFIG_KSU_TAMPER_SYSCALL_TABLE=y masih aktif, Kbuild KazeSU menolaknya di non-GKI."
+              exit 1
+            fi
+          else
+            grep -qx 'CONFIG_KSU_SUSFS=y' out/.config || {
+              echo "::error::CONFIG_KSU_SUSFS=y hilang di varian ksu-next."
+              exit 1
+            }
+          fi
+          grep -E '^CONFIG_KSU|^# CONFIG_KSU' out/.config
 
       - name: Build kernel
         run: |
@@ -126,22 +196,22 @@ jobs:
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
           cp out/arch/arm64/boot/dtbo.img AnyKernel3/dtbo.img
           cp out/arch/arm64/boot/dtb.img AnyKernel3/dtb.img
-          sed -i 's/^kernel.string=.*/kernel.string=Mora Kernel for sweet2 (Redmi Note 12 Pro 4G)/' AnyKernel3/anykernel.sh
+          sed -i "s/^kernel.string=.*/kernel.string=${KERNEL_STRING}/" AnyKernel3/anykernel.sh
           grep -E 'device.name|kernel.string' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r9 "../MoraKernel-sweet2-${BUILD_TIME}.zip" . -x ".git/*" "README.md"
+          zip -r9 "../${ZIP_PREFIX}-${BUILD_TIME}.zip" . -x ".git/*" "README.md"
           cd ..
-          ls -la MoraKernel-sweet2-*.zip
-          sha256sum MoraKernel-sweet2-*.zip
+          ls -la ${ZIP_PREFIX}-*.zip
+          sha256sum ${ZIP_PREFIX}-*.zip
 
       - name: Upload kernel zip
         uses: actions/upload-artifact@v5
         with:
-          name: MoraKernel-sweet2-${{ env.BUILD_TIME }}
-          path: MoraKernel-sweet2-*.zip
+          name: ${{ env.ZIP_PREFIX }}-${{ env.BUILD_TIME }}
+          path: ${{ env.ZIP_PREFIX }}-*.zip
 
       - name: Upload final config
         uses: actions/upload-artifact@v5
         with:
-          name: mora-defconfig-${{ env.BUILD_TIME }}
+          name: mora-defconfig-${{ env.VARIANT }}-${{ env.BUILD_TIME }}
           path: out/mora-defconfig.txt
