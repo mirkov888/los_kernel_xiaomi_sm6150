@@ -110,10 +110,10 @@ index a3d79bb..cf63e41 100644
  extern syscall_fn_t *ksu_syscall_table;
 diff --git a/kernel/include/susfs_compat.h b/kernel/include/susfs_compat.h
 new file mode 100644
-index 0000000..ffeb264
+index 0000000..c88fbcf
 --- /dev/null
 +++ b/kernel/include/susfs_compat.h
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,26 @@
 +#ifndef __KSU_SUSFS_COMPAT_H
 +#define __KSU_SUSFS_COMPAT_H
 +/* MoraKernel compat: tree SuSFS is v2.2.0, which lacks the
@@ -130,6 +130,13 @@ index 0000000..ffeb264
 +static inline void susfs_set_current_proc_no_su(void)
 +{
 +	set_ti_thread_flag(&current->thread_info, TIF_PROC_NO_SU);
++}
++#endif
++#ifndef TIF_PROC_UMOUNTED_ZYGOTE_NEXT
++#define TIF_PROC_UMOUNTED_ZYGOTE_NEXT 35
++static inline void susfs_set_current_proc_umounted_for_zygote_next(void)
++{
++	set_ti_thread_flag(&current->thread_info, TIF_PROC_UMOUNTED_ZYGOTE_NEXT);
 +}
 +#endif
 +#endif
