@@ -38,17 +38,21 @@ index 38d5835..22d5579 100644
  #include <linux/slab.h>
  #include <linux/task_work.h>
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index c504ad6..27264f4 100644
+index c504ad6..66656f6 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
-@@ -1,3 +1,6 @@
+@@ -1,4 +1,10 @@
 +#include <linux/version.h>
 +#include <linux/ratelimit.h>
 +#include <linux/flex_array.h> /* MoraKernel compat: printk_ratelimited needs it on 4.14 */
  #include "selinux_hide.h"
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#define symtab_search(s, key) hashtab_search((s)->table, key)
++#endif
  #include "infra/symbol_resolver.h"
  #include "linux/jump_label.h"
-@@ -41,6 +44,9 @@
+ #include <linux/rcupdate.h>
+@@ -41,6 +47,9 @@
  #if !defined(CONFIG_KSU_SUSFS) || defined(KSU_SUSFS_HAS_NATIVE_SELINUX_HOOKS)
  #define KSU_SELINUX_HIDE_RUNTIME 1
  #include "hook/lsm_hook.h"
@@ -58,7 +62,7 @@ index c504ad6..27264f4 100644
  #endif
  
  #define KSU_SELINUX_HIDE_AVAILABLE (IS_ENABLED(KSU_SELINUX_HIDE_RUNTIME) || IS_ENABLED(KSU_SUSFS_HAS_SELINUX_HOOKS))
-@@ -454,15 +460,15 @@ static struct page *fake_status = NULL;
+@@ -454,15 +463,15 @@ static struct page *fake_status = NULL;
  static void initialize_fake_status(void)
  #endif
  {
@@ -77,7 +81,7 @@ index c504ad6..27264f4 100644
      if (!status->enforcing && !ksu_late_loaded) {
          pr_warn("initialize_fake_status: skip not enforcing\n");
          goto out;
-@@ -498,7 +504,7 @@ static void initialize_fake_status(void)
+@@ -498,7 +507,7 @@ static void initialize_fake_status(void)
              new_status->policyload, new_status->enforcing);
  
  out:
@@ -86,7 +90,7 @@ index c504ad6..27264f4 100644
  }
  
  typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
-@@ -781,11 +787,11 @@ void __exit ksu_selinux_hide_exit()
+@@ -781,11 +790,11 @@ void __exit ksu_selinux_hide_exit()
      mutex_unlock(&selinux_hide_mutex);
      if (KSU_SELINUX_HIDE_AVAILABLE)
          ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
@@ -100,7 +104,7 @@ index c504ad6..27264f4 100644
  }
  
  void ksu_selinux_hide_drop_backup_if_unused()
-@@ -950,7 +956,7 @@ retry:
+@@ -950,7 +959,7 @@ retry:
      rcu_read_lock();
      policydb = &policy->policydb;
      sidtab = policy->sidtab;
@@ -109,7 +113,7 @@ index c504ad6..27264f4 100644
      orig_policydb = &orig_policy->policydb;
      orig_sidtab = orig_policy->sidtab;
  
-@@ -1083,7 +1089,7 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+@@ -1083,7 +1092,7 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
      *sid = SECSID_NULL;
  retry:
      rcu_read_lock();
@@ -118,7 +122,52 @@ index c504ad6..27264f4 100644
      rc = backup_string_to_context_struct(&backup_sepolicy->policydb, &policy->policydb, backup_sepolicy->sidtab,
                                           scontext2, &context, policy->latest_granting, SECSID_NULL);
      if (rc)
-@@ -1233,13 +1239,21 @@ static void __nocfi type_attribute_bounds_av(struct policydb *policydb, struct c
+@@ -1158,6 +1167,13 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
+     return 0;
+ }
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, struct context *entry,
++                                  char **scontext, u32 *scontext_len)
++{
++    return context_struct_to_string(p, entry, scontext, scontext_len);
++}
++#else
+ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, struct sidtab_entry *entry,
+                                   char **scontext, u32 *scontext_len)
+ {
+@@ -1171,13 +1187,18 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
+         sidtab_sid2str_put(sidtab, entry, *scontext, *scontext_len);
+     return rc;
+ }
++#endif
+ 
+ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u32 sid, char **scontext,
+                                                u32 *scontext_len)
+ {
+     struct policydb *policydb;
+     struct sidtab *sidtab;
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    struct context *entry;
++#else
+     struct sidtab_entry *entry;
++#endif
+     int rc = 0;
+ 
+     if (scontext)
+@@ -1190,7 +1211,11 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+     sidtab = policy->sidtab;
+ 
+     // removed: force
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    entry = sidtab_search(sidtab, sid);
++#else
+     entry = sidtab_search_entry(sidtab, sid);
++#endif
+     if (!entry) {
+         pr_err("SELinux: %s:  unrecognized SID %d\n", __func__, sid);
+         rc = -EINVAL;
+@@ -1233,13 +1258,21 @@ static void __nocfi type_attribute_bounds_av(struct policydb *policydb, struct c
      struct type_datum *target;
      u32 masked = 0;
  
@@ -140,7 +189,7 @@ index c504ad6..27264f4 100644
      BUG_ON(!target);
  
      memset(&lo_avd, 0, sizeof(lo_avd));
-@@ -1484,8 +1498,13 @@ static void context_struct_compute_av(struct policydb *policydb, struct context
+@@ -1484,8 +1517,13 @@ static void context_struct_compute_av(struct policydb *policydb, struct context
       */
      avkey.target_class = tclass;
      avkey.specified = AVTAB_AV | AVTAB_XPERMS;
