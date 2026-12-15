@@ -1128,10 +1128,22 @@ index 715df2c..1fb9556 100644
  #include <linux/cred.h>
  #include <linux/kallsyms.h>
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index 8624a8e..5a5fb76 100644
+index 8624a8e..c062b5c 100644
 --- a/kernel/supercall/supercall.c
 +++ b/kernel/supercall/supercall.c
-@@ -131,7 +131,13 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
+@@ -116,7 +116,11 @@ static void ksu_install_fd_tw_func(struct callback_head *cb)
+ #ifndef CONFIG_KSU_HOOK_SUSFS_INLINE
+ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
+ {
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    struct pt_regs *real_regs = regs; /* 4.14 sys_reboot takes plain args */
++#else
+     struct pt_regs *real_regs = PT_REAL_REGS(regs);
++#endif
+     int magic1 = (int)PT_REGS_SYSCALL_PARM1(real_regs);
+     int magic2 = (int)PT_REGS_PARM2(real_regs);
+ 
+@@ -131,7 +135,13 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
          tw->outp = (int __user *)arg4;
          tw->cb.func = ksu_install_fd_tw_func;
  
