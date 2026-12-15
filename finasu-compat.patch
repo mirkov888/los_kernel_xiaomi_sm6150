@@ -47,16 +47,22 @@ index c504ad6..1b50b6d 100644
  #include "infra/symbol_resolver.h"
  #include "linux/jump_label.h"
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
-index 878eb37..605977f 100644
+index 878eb37..329ce2a 100644
 --- a/kernel/feature/sucompat.c
 +++ b/kernel/feature/sucompat.c
-@@ -1,3 +1,5 @@
+@@ -1,3 +1,11 @@
++#include <linux/version.h>
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#define copy_from_user_nofault copy_from_user
++#define copy_to_user_nofault copy_to_user
++#define strncpy_from_user_nofault strncpy_from_user
++#endif
 +#include <linux/version.h>
 +#include "susfs_compat.h"
  #include "linux/file.h"
  #include "linux/fcntl.h"
  #include "linux/namei.h"
-@@ -5,7 +7,11 @@
+@@ -5,7 +13,11 @@
  #include <linux/preempt.h>
  #include <linux/printk.h>
  #include <linux/mm.h>
@@ -448,11 +454,32 @@ index 0aa3c5f..14937a0 100644
          kfree(cb);
          pr_warn("save_allow_list add task_work failed\n");
      }
+diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
+index b741a97..d3aaef0 100644
+--- a/kernel/runtime/ksud_integration.c
++++ b/kernel/runtime/ksud_integration.c
+@@ -1,3 +1,9 @@
++#include <linux/version.h>
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#define copy_from_user_nofault copy_from_user
++#define copy_to_user_nofault copy_to_user
++#define strncpy_from_user_nofault strncpy_from_user
++#endif
+ #include "feature/selinux_hide.h"
+ #include <linux/rcupdate.h>
+ #include <linux/slab.h>
 diff --git a/kernel/sulog/event.c b/kernel/sulog/event.c
-index 57b2b82..e33d2c2 100644
+index 57b2b82..e292c65 100644
 --- a/kernel/sulog/event.c
 +++ b/kernel/sulog/event.c
-@@ -2,7 +2,11 @@
+@@ -1,8 +1,18 @@
++#include <linux/version.h>
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#define copy_from_user_nofault copy_from_user
++#define copy_to_user_nofault copy_to_user
++#define strncpy_from_user_nofault strncpy_from_user
++#endif
+ #include <asm/current.h>
  #include <linux/compat.h>
  #include <linux/cred.h>
  #include <linux/gfp.h>
