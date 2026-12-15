@@ -291,6 +291,24 @@ index d23a465..bf01eca 100644
      if (IS_ERR(file))
          goto err_iput;
  
+diff --git a/kernel/infra/seccomp_cache.c b/kernel/infra/seccomp_cache.c
+index a9d2b63..b142a80 100644
+--- a/kernel/infra/seccomp_cache.c
++++ b/kernel/infra/seccomp_cache.c
+@@ -7,6 +7,13 @@
+ #include <linux/seccomp.h>
+ #include "klog.h" // IWYU pragma: keep
+ #include "infra/seccomp_cache.h"
++#ifndef SECCOMP_ARCH_NATIVE_NR
++#include <asm/unistd.h>
++#define SECCOMP_ARCH_NATIVE_NR __NR_syscalls
++#endif
++#if defined(SECCOMP_ARCH_COMPAT) && !defined(SECCOMP_ARCH_COMPAT_NR)
++#define SECCOMP_ARCH_COMPAT_NR __NR_compat_syscalls
++#endif
+ 
+ struct action_cache {
+     DECLARE_BITMAP(allow_native, SECCOMP_ARCH_NATIVE_NR);
 diff --git a/kernel/sulog/event.c b/kernel/sulog/event.c
 index 57b2b82..e33d2c2 100644
 --- a/kernel/sulog/event.c
