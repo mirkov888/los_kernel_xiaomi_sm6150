@@ -10,6 +10,24 @@ index e20383c..558014d 100644
 +#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
  MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
  #endif
+diff --git a/kernel/extension/susfs.c b/kernel/extension/susfs.c
+index d533503..759f1b7 100644
+--- a/kernel/extension/susfs.c
++++ b/kernel/extension/susfs.c
+@@ -1,3 +1,4 @@
++#include "susfs_compat.h"
+ #include <linux/cred.h>
+ #include <linux/err.h>
+ #include <linux/fs.h>
+diff --git a/kernel/feature/adb_root.c b/kernel/feature/adb_root.c
+index a82c890..7a7272e 100644
+--- a/kernel/feature/adb_root.c
++++ b/kernel/feature/adb_root.c
+@@ -1,3 +1,4 @@
++#include "susfs_compat.h"
+ 
+ #include <asm/ptrace.h>
+ #include <linux/namei.h>
 diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c
 index 38d5835..22d5579 100644
 --- a/kernel/feature/kernel_umount.c
@@ -29,10 +47,16 @@ index c504ad6..1b50b6d 100644
  #include "infra/symbol_resolver.h"
  #include "linux/jump_label.h"
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
-index 878eb37..909d82e 100644
+index 878eb37..605977f 100644
 --- a/kernel/feature/sucompat.c
 +++ b/kernel/feature/sucompat.c
-@@ -5,7 +5,11 @@
+@@ -1,3 +1,5 @@
++#include <linux/version.h>
++#include "susfs_compat.h"
+ #include "linux/file.h"
+ #include "linux/fcntl.h"
+ #include "linux/namei.h"
+@@ -5,7 +7,11 @@
  #include <linux/preempt.h>
  #include <linux/printk.h>
  #include <linux/mm.h>
@@ -60,6 +84,15 @@ index f10b925..98d233c 100644
  #include <linux/stop_machine.h>
  #include <linux/uaccess.h>
  #include <asm/cacheflush.h>
+diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
+index 37c9747..ba4b2d9 100644
+--- a/kernel/hook/setuid_hook.c
++++ b/kernel/hook/setuid_hook.c
+@@ -1,3 +1,4 @@
++#include "susfs_compat.h"
+ #include <linux/compiler.h>
+ #include <linux/version.h>
+ #include <linux/slab.h>
 diff --git a/kernel/hook/syscall_hook.h b/kernel/hook/syscall_hook.h
 index a3d79bb..cf63e41 100644
 --- a/kernel/hook/syscall_hook.h
@@ -75,6 +108,31 @@ index a3d79bb..cf63e41 100644
  #endif
  
  extern syscall_fn_t *ksu_syscall_table;
+diff --git a/kernel/include/susfs_compat.h b/kernel/include/susfs_compat.h
+new file mode 100644
+index 0000000..ffeb264
+--- /dev/null
++++ b/kernel/include/susfs_compat.h
+@@ -0,0 +1,19 @@
++#ifndef __KSU_SUSFS_COMPAT_H
++#define __KSU_SUSFS_COMPAT_H
++/* MoraKernel compat: tree SuSFS is v2.2.0, which lacks the
++ * proc_no_su helpers added in later SuSFS. Implement them with the
++ * next free TIF bit after TIF_PROC_UMOUNTED (33). */
++#include <linux/sched.h>
++#include <linux/thread_info.h>
++#ifndef TIF_PROC_NO_SU
++#define TIF_PROC_NO_SU 34
++static inline bool susfs_is_current_proc_no_su(void)
++{
++	return test_ti_thread_flag(&current->thread_info, TIF_PROC_NO_SU);
++}
++static inline void susfs_set_current_proc_no_su(void)
++{
++	set_ti_thread_flag(&current->thread_info, TIF_PROC_NO_SU);
++}
++#endif
++#endif
 diff --git a/kernel/sulog/event.c b/kernel/sulog/event.c
 index 57b2b82..e33d2c2 100644
 --- a/kernel/sulog/event.c
@@ -91,3 +149,12 @@ index 57b2b82..e33d2c2 100644
  #include <linux/overflow.h>
  #include <linux/sched/signal.h>
  #include <linux/slab.h>
+diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+index 715df2c..a8c7535 100644
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -1,3 +1,4 @@
++#include "susfs_compat.h"
+ #include <linux/capability.h>
+ #include <linux/cred.h>
+ #include <linux/kallsyms.h>
