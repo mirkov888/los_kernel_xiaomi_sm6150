@@ -85,7 +85,7 @@ index a3bdb0b..8d29381 100644
      const char *table_name = "ia32_sys_call_table";
      const char *ni_name = "__ia32_sys_ni_syscall";
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index c504ad6..66656f6 100644
+index c504ad6..441ac49 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -1,4 +1,10 @@
@@ -137,6 +137,15 @@ index c504ad6..66656f6 100644
  }
  
  typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
+@@ -768,7 +777,7 @@ void __init ksu_selinux_hide_init()
+     } else {
+         static_key_enable(&fake_status_initialize_key.key);
+     }
+-#ifdef KSU_SELINUX_HIDE_RUNTIME
++#if defined(KSU_SELINUX_HIDE_RUNTIME) && LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+     hook_selinux_status_open();
+ #endif
+ }
 @@ -781,11 +790,11 @@ void __exit ksu_selinux_hide_exit()
      mutex_unlock(&selinux_hide_mutex);
      if (KSU_SELINUX_HIDE_AVAILABLE)
@@ -1060,7 +1069,7 @@ index 18117d6..7ac1f26 100644
      return true;
  }
 diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
-index b741a97..3a04726 100644
+index b741a97..a7d45a2 100644
 --- a/kernel/runtime/ksud_integration.c
 +++ b/kernel/runtime/ksud_integration.c
 @@ -33,6 +33,12 @@
@@ -1124,6 +1133,17 @@ index b741a97..3a04726 100644
  
      if (is_rc) {
          void __user *st_size_ptr = statbuf + offsetof(struct stat, st_size);
+@@ -722,8 +746,10 @@ void __init ksu_ksud_init()
+ #ifndef CONFIG_KSU_HOOK_SUSFS_INLINE
+     int ret;
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+     ksu_syscall_table_hook(__NR_read, ksu_sys_read, &orig_sys_read);
+     ksu_syscall_table_hook(__NR_fstat, ksu_sys_fstat, &orig_sys_fstat);
++#endif
+ 
+     ret = register_kprobe(&input_event_kp);
+     pr_info("ksud: input_event_kp: %d\n", ret);
 diff --git a/kernel/selinux/inode.c b/kernel/selinux/inode.c
 index 1aa11cc..804eb29 100644
 --- a/kernel/selinux/inode.c
