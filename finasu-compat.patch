@@ -37,6 +37,24 @@ index 38d5835..22d5579 100644
  #include <linux/sched.h>
  #include <linux/slab.h>
  #include <linux/task_work.h>
+diff --git a/kernel/feature/netisolate.c b/kernel/feature/netisolate.c
+index a3bdb0b..1bf5b34 100644
+--- a/kernel/feature/netisolate.c
++++ b/kernel/feature/netisolate.c
+@@ -1,3 +1,4 @@
++#include <linux/version.h>
+ #include <linux/types.h>
+ #include <linux/byteorder/little_endian.h>
+ #include <linux/compiler.h>
+@@ -536,7 +537,7 @@ static void ni_fill_compat_hooks(void)
+ {
+ #if defined(__aarch64__)
+     const char *table_name = "compat_sys_call_table";
+-    const char *ni_name = "__arm64_sys_ni_syscall";
++    const char *ni_name = (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0) ? "sys_ni_syscall" : "__arm64_sys_ni_syscall");
+ #elif defined(__x86_64__)
+     const char *table_name = "ia32_sys_call_table";
+     const char *ni_name = "__ia32_sys_ni_syscall";
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
 index c504ad6..66656f6 100644
 --- a/kernel/feature/selinux_hide.c
@@ -288,6 +306,24 @@ index 185557c..ab3a3e1 100644
  
      clear_fixmap(FIX_TEXT_POKE0);
  
+diff --git a/kernel/hook/arm64/syscall_hook.c b/kernel/hook/arm64/syscall_hook.c
+index ecf798a..0e0af72 100644
+--- a/kernel/hook/arm64/syscall_hook.c
++++ b/kernel/hook/arm64/syscall_hook.c
+@@ -1,3 +1,4 @@
++#include <linux/version.h>
+ #ifdef __aarch64__
+ 
+ #include "../syscall_hook.h"
+@@ -122,7 +123,7 @@ static int __init ksu_find_ni_syscall_slots(int *out_slots, int max_slots)
+     if (!ksu_syscall_table || max_slots <= 0)
+         return 0;
+ 
+-    ni_syscall = (unsigned long)ksu_resolve_symbol_for_functable_hook("__arm64_sys_ni_syscall");
++    ni_syscall = (unsigned long)ksu_resolve_symbol_for_functable_hook((LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0) ? "sys_ni_syscall" : "__arm64_sys_ni_syscall"));
+ 
+     pr_info("sys_ni_syscall: 0x%lx\n", ni_syscall);
+ 
 diff --git a/kernel/hook/lsm_hook.c b/kernel/hook/lsm_hook.c
 index 4598c6b..bafc33b 100644
 --- a/kernel/hook/lsm_hook.c
@@ -337,6 +373,33 @@ index a3d79bb..cf63e41 100644
  #endif
  
  extern syscall_fn_t *ksu_syscall_table;
+diff --git a/kernel/include/arch.h b/kernel/include/arch.h
+index af33745..44020a4 100644
+--- a/kernel/include/arch.h
++++ b/kernel/include/arch.h
+@@ -22,12 +22,22 @@
+ #define __PT_IP_REG pc
+ #define __PT_ORIG_SYSCALL_REG regs[8]
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#define REBOOT_SYMBOL "sys_reboot"
++#define SYS_READ_SYMBOL "sys_read"
++#define SYS_EXECVE_SYMBOL "sys_execve"
++#else
+ #define REBOOT_SYMBOL "__arm64_sys_reboot"
+ #define SYS_READ_SYMBOL "__arm64_sys_read"
+ #define SYS_EXECVE_SYMBOL "__arm64_sys_execve"
++#endif
+ // https://cs.android.com/android/kernel/superproject/+/common-android-mainline:common/scripts/syscalltbl.sh;l=57;drc=9142be9e6443fd641ca37f820efe00d9cd890eb1
+ // https://cs.android.com/android/kernel/superproject/+/common-android-mainline:common/scripts/syscall.tbl;l=104;drc=b36d4b6aa88ef039647228b98c59a875e92f8c8e
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#define SYS_FSTAT_SYMBOL "sys_newfstat"
++#else
+ #define SYS_FSTAT_SYMBOL "__arm64_sys_newfstat"
++#endif
+ 
+ #elif defined(__x86_64__)
+ 
 diff --git a/kernel/include/susfs_compat.h b/kernel/include/susfs_compat.h
 new file mode 100644
 index 0000000..c88fbcf
