@@ -325,6 +325,62 @@ index 5f6551b..7d5db34 100644
  
  #include "arch.h"
  #include "klog.h" // IWYU pragma: keep
+diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
+index e3f3a02..78e6335 100644
+--- a/kernel/manager/pkg_observer.c
++++ b/kernel/manager/pkg_observer.c
+@@ -53,7 +53,11 @@ static void ksu_defer_track_throne(void)
+         cb = kzalloc(sizeof(*cb), GFP_KERNEL);
+         if (cb) {
+             cb->func = ksu_track_throne_tw_func;
++            #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++            if (!task_work_add(current, cb, true))
++#else
+             if (!task_work_add(current, cb, TWA_RESUME))
++#endif
+                 return;
+             kfree(cb);
+         }
+@@ -62,9 +66,15 @@ static void ksu_defer_track_throne(void)
+     track_throne(false);
+ }
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++static int ksu_handle_inode_event(struct fsnotify_group *group, struct inode *inode, u32 mask, const void *data,
++                                  int data_type, const struct qstr *file_name, u32 cookie)
++{
++#else
+ static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode, struct inode *dir,
+                                   const struct qstr *file_name, u32 cookie)
+ {
++#endif
+     if (!file_name)
+         return 0;
+     if (mask & FS_ISDIR)
+@@ -82,7 +92,11 @@ static void ksu_free_mark(struct fsnotify_mark *mark)
+ }
+ 
+ static const struct fsnotify_ops ksu_ops = {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    .handle_event = ksu_handle_inode_event,
++#else
+     .handle_inode_event = ksu_handle_inode_event,
++#endif
+     .free_mark = ksu_free_mark,
+ };
+ 
+@@ -97,7 +111,11 @@ static int add_mark_on_inode(struct inode *inode, u32 mask, struct fsnotify_mark
+     fsnotify_init_mark(m, g);
+     m->mask = mask;
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    if (fsnotify_add_mark(m, inode, NULL, 0)) {
++#else
+     if (fsnotify_add_inode_mark(m, inode, 0)) {
++#endif
+         fsnotify_put_mark(m);
+         return -EINVAL;
+     }
 diff --git a/kernel/sulog/event.c b/kernel/sulog/event.c
 index 57b2b82..e33d2c2 100644
 --- a/kernel/sulog/event.c
