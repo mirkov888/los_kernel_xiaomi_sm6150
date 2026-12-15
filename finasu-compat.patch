@@ -257,7 +257,7 @@ index 878eb37..71aa0aa 100644
  #define SU_PATH "/system/bin/su"
  #define SH_PATH "/system/bin/sh"
 diff --git a/kernel/hook/arm64/patch_memory.c b/kernel/hook/arm64/patch_memory.c
-index 185557c..ab3a3e1 100644
+index 185557c..f4096b4 100644
 --- a/kernel/hook/arm64/patch_memory.c
 +++ b/kernel/hook/arm64/patch_memory.c
 @@ -13,6 +13,7 @@
@@ -268,7 +268,29 @@ index 185557c..ab3a3e1 100644
  
  // https://github.com/fuqiuluo/ovo/blob/f7da411458e87d32438dc14fce5a3313ed0c967e/ovo/mmuhack.c#L21
  
-@@ -69,7 +70,11 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
+@@ -45,6 +46,10 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
+ #endif
+ 
+     pud = pud_offset(p4d, addr);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    if (pud_sect(*pud))
++        return (pud_pfn(*pud) << PAGE_SHIFT) + (addr & ~PUD_MASK);
++#endif
+     if (pud_none(*pud) || pud_bad(*pud))
+         goto fail;
+ #if defined(pud_leaf)
+@@ -54,6 +59,10 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
+ #endif
+ 
+     pmd = pmd_offset(pud, addr);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    if (pmd_sect(*pmd))
++        return (pmd_pfn(*pmd) << PAGE_SHIFT) + (addr & ~PMD_MASK);
++#endif
+ #if defined(pmd_leaf)
+     if (pmd_leaf(*pmd)) {
+         return __pmd_to_phys(*pmd) + ((addr & ~PMD_MASK));
+@@ -69,7 +78,11 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
      if (!pte_present(*pte))
          goto fail;
  
@@ -280,7 +302,7 @@ index 185557c..ab3a3e1 100644
  
  fail:
      *err = -ENOENT;
-@@ -92,8 +97,12 @@ fail:
+@@ -92,8 +105,12 @@ fail:
  #define ksu_flush_icache(start, end) caches_clean_inval_pou(start, end)
  #else
  #define ksu_flush_dcache(start, sz) __flush_dcache_area((void *)start, sz)
@@ -293,7 +315,7 @@ index 185557c..ab3a3e1 100644
  
  struct patch_text_info {
      void *dst;
-@@ -135,7 +144,12 @@ static int ksu_patch_text_nosync(void *dst, void *src, size_t len, int flags)
+@@ -135,7 +152,12 @@ static int ksu_patch_text_nosync(void *dst, void *src, size_t len, int flags)
  
      void *map = set_fixmap_offset(FIX_TEXT_POKE0, phy);
  
