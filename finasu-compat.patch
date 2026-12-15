@@ -370,7 +370,7 @@ index 0000000..c88fbcf
 +#endif
 +#endif
 diff --git a/kernel/include/util.h b/kernel/include/util.h
-index d41b42e..19e5128 100644
+index d41b42e..604ad46 100644
 --- a/kernel/include/util.h
 +++ b/kernel/include/util.h
 @@ -14,7 +14,9 @@
@@ -390,13 +390,13 @@ index d41b42e..19e5128 100644
  // https://elixir.bootlin.com/musl/v1.2.6/source/src/internal/syscall.h#L45
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
 +/* MoraKernel compat: 4.14 syscalls take plain args, no pt_regs wrapper */
-+#define ksyscall_0(name) ({ extern long sys_##name(void); (long)sys_##name(); })
-+#define ksyscall_1(name, a) ({ extern long sys_##name(unsigned long); (long)sys_##name((unsigned long)(a)); })
-+#define ksyscall_2(name, a, b) ({ extern long sys_##name(unsigned long, unsigned long); (long)sys_##name((unsigned long)(a), (unsigned long)(b)); })
-+#define ksyscall_3(name, a, b, c) ({ extern long sys_##name(unsigned long, unsigned long, unsigned long); (long)sys_##name((unsigned long)(a), (unsigned long)(b), (unsigned long)(c)); })
-+#define ksyscall_4(name, a, b, c, d) ({ extern long sys_##name(unsigned long, unsigned long, unsigned long, unsigned long); (long)sys_##name((unsigned long)(a), (unsigned long)(b), (unsigned long)(c), (unsigned long)(d)); })
-+#define ksyscall_5(name, a, b, c, d, e) ({ extern long sys_##name(unsigned long, unsigned long, unsigned long, unsigned long, unsigned long); (long)sys_##name((unsigned long)(a), (unsigned long)(b), (unsigned long)(c), (unsigned long)(d), (unsigned long)(e)); })
-+#define ksyscall_6(name, a, b, c, d, e, f) ({ extern long sys_##name(unsigned long, unsigned long, unsigned long, unsigned long, unsigned long, unsigned long); (long)sys_##name((unsigned long)(a), (unsigned long)(b), (unsigned long)(c), (unsigned long)(d), (unsigned long)(e), (unsigned long)(f)); })
++#define ksyscall_0(name) ({ (long)sys_##name(); })
++#define ksyscall_1(name, a) ({ (long)sys_##name((unsigned long)(a)); })
++#define ksyscall_2(name, a, b) ({ (long)sys_##name((unsigned long)(a), (unsigned long)(b)); })
++#define ksyscall_3(name, a, b, c) ({ (long)sys_##name((unsigned long)(a), (unsigned long)(b), (unsigned long)(c)); })
++#define ksyscall_4(name, a, b, c, d) ({ (long)sys_##name((unsigned long)(a), (unsigned long)(b), (unsigned long)(c), (unsigned long)(d)); })
++#define ksyscall_5(name, a, b, c, d, e) ({ (long)sys_##name((unsigned long)(a), (unsigned long)(b), (unsigned long)(c), (unsigned long)(d), (unsigned long)(e)); })
++#define ksyscall_6(name, a, b, c, d, e, f) ({ (long)sys_##name((unsigned long)(a), (unsigned long)(b), (unsigned long)(c), (unsigned long)(d), (unsigned long)(e), (unsigned long)(f)); })
 +#else
  #define ksyscall_0(name) __ksyscall(name, 0, 0, 0, 0, 0, 0)
  #define ksyscall_1(name, a) __ksyscall(name, a, 0, 0, 0, 0, 0)
