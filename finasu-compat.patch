@@ -38,14 +38,85 @@ index 38d5835..22d5579 100644
  #include <linux/slab.h>
  #include <linux/task_work.h>
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index c504ad6..1b50b6d 100644
+index c504ad6..6405e53 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++#include <linux/version.h>
 +#include <linux/ratelimit.h> /* MoraKernel compat: printk_ratelimited needs it on 4.14 */
  #include "selinux_hide.h"
  #include "infra/symbol_resolver.h"
  #include "linux/jump_label.h"
+@@ -41,6 +43,9 @@
+ #if !defined(CONFIG_KSU_SUSFS) || defined(KSU_SUSFS_HAS_NATIVE_SELINUX_HOOKS)
+ #define KSU_SELINUX_HIDE_RUNTIME 1
+ #include "hook/lsm_hook.h"
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#define selinux_policy selinux_ss
++#endif
+ #endif
+ 
+ #define KSU_SELINUX_HIDE_AVAILABLE (IS_ENABLED(KSU_SELINUX_HIDE_RUNTIME) || IS_ENABLED(KSU_SUSFS_HAS_SELINUX_HOOKS))
+@@ -454,15 +459,15 @@ static struct page *fake_status = NULL;
+ static void initialize_fake_status(void)
+ #endif
+ {
+-    mutex_lock(&selinux_state.status_lock);
++    mutex_lock(&selinux_state.ss->status_lock);
+     if (fake_status)
+         goto out;
+-    if (!selinux_state.status_page) {
++    if (!selinux_state.ss->status_page) {
+         pr_warn("initialize_fake_status: status_page not exist\n");
+         goto out;
+     }
+ 
+-    struct selinux_kernel_status *status = page_address(selinux_state.status_page);
++    struct selinux_kernel_status *status = page_address(selinux_state.ss->status_page);
+     if (!status->enforcing && !ksu_late_loaded) {
+         pr_warn("initialize_fake_status: skip not enforcing\n");
+         goto out;
+@@ -498,7 +503,7 @@ static void initialize_fake_status(void)
+             new_status->policyload, new_status->enforcing);
+ 
+ out:
+-    mutex_unlock(&selinux_state.status_lock);
++    mutex_unlock(&selinux_state.ss->status_lock);
+ }
+ 
+ typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
+@@ -781,11 +786,11 @@ void __exit ksu_selinux_hide_exit()
+     mutex_unlock(&selinux_hide_mutex);
+     if (KSU_SELINUX_HIDE_AVAILABLE)
+         ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
+-    mutex_lock(&selinux_state.status_lock);
++    mutex_lock(&selinux_state.ss->status_lock);
+     if (fake_status)
+         __free_page(fake_status);
+     fake_status = NULL;
+-    mutex_unlock(&selinux_state.status_lock);
++    mutex_unlock(&selinux_state.ss->status_lock);
+ }
+ 
+ void ksu_selinux_hide_drop_backup_if_unused()
+@@ -950,7 +955,7 @@ retry:
+     rcu_read_lock();
+     policydb = &policy->policydb;
+     sidtab = policy->sidtab;
+-    orig_policy = rcu_dereference(selinux_state.policy);
++    orig_policy = selinux_state.ss;
+     orig_policydb = &orig_policy->policydb;
+     orig_sidtab = orig_policy->sidtab;
+ 
+@@ -1083,7 +1088,7 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+     *sid = SECSID_NULL;
+ retry:
+     rcu_read_lock();
+-    policy = rcu_dereference(selinux_state.policy);
++    policy = selinux_state.ss;
+     rc = backup_string_to_context_struct(&backup_sepolicy->policydb, &policy->policydb, backup_sepolicy->sidtab,
+                                          scontext2, &context, policy->latest_granting, SECSID_NULL);
+     if (rc)
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 index 878eb37..71aa0aa 100644
 --- a/kernel/feature/sucompat.c
@@ -478,6 +549,123 @@ index b741a97..fe634f2 100644
  
  #ifdef CONFIG_KSU_SUSFS
  #ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
+index 569ab15..ecefa50 100644
+--- a/kernel/selinux/rules.c
++++ b/kernel/selinux/rules.c
+@@ -14,8 +14,14 @@
+ #include "ss/services.h"
+ #include "linux/lsm_audit.h" // IWYU pragma: keep
+ #include "xfrm.h"
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#define selinux_policy selinux_ss
++#endif
+ 
+ struct selinux_policy *backup_sepolicy;
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++static DEFINE_MUTEX(ksu_policy_mutex);
++#endif
+ 
+ #define SELINUX_POLICY_INSTEAD_SELINUX_SS
+ 
+@@ -56,9 +62,17 @@ void apply_kernelsu_rules()
+         pr_info("SELinux permissive or disabled, apply rules!\n");
+     }
+ 
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    mutex_lock(&ksu_policy_mutex);
++#else
+     mutex_lock(&selinux_state.policy_mutex);
++#endif
+ 
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    old_pol = selinux_state.ss;
++#else
+     old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
++#endif
+     backup_sepolicy = ksu_dup_sepolicy(old_pol);
+     if (IS_ERR(backup_sepolicy)) {
+         pr_err("failed to create backup sepolicy: %ld\n", PTR_ERR(backup_sepolicy));
+@@ -175,7 +189,11 @@ void apply_kernelsu_rules()
+     ksu_allow(db, "zygote", "labeledfs", "filesystem", "unmount");
+ #endif
+ 
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    selinux_state.ss = pol;
++#else
+     rcu_assign_pointer(selinux_state.policy, pol);
++#endif
+     synchronize_rcu();
+     ksu_destroy_sepolicy(old_pol);
+ 
+@@ -188,7 +206,11 @@ void apply_kernelsu_rules()
+     susfs_set_batch_sid();
+ #endif
+ out_unlock:
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    mutex_unlock(&ksu_policy_mutex);
++#else
+     mutex_unlock(&selinux_state.policy_mutex);
++#endif
+ }
+ 
+ #define KSU_SEPOLICY_MAX_BATCH_SIZE (8U * 1024U * 1024U)
+@@ -488,9 +510,17 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+         pr_info("SELinux permissive or disabled when handle policy!\n");
+     }
+ 
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    mutex_lock(&ksu_policy_mutex);
++#else
+     mutex_lock(&selinux_state.policy_mutex);
++#endif
+ 
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    old_pol = selinux_state.ss;
++#else
+     old_pol = rcu_dereference_protected(selinux_state.policy, lockdep_is_held(&selinux_state.policy_mutex));
++#endif
+     pol = ksu_dup_sepolicy(old_pol);
+     if (IS_ERR(pol)) {
+         ret = PTR_ERR(pol);
+@@ -547,7 +577,11 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+         pr_warn("failed to carry original type metadata, use backup lookups\n");
+ #endif
+ 
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    selinux_state.ss = pol;
++#else
+     rcu_assign_pointer(selinux_state.policy, pol);
++#endif
+     synchronize_rcu();
+     ksu_destroy_sepolicy(old_pol);
+ 
+@@ -565,7 +599,11 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+ out_drop_new_policy:
+     ksu_destroy_sepolicy(pol);
+ out_unlock:
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    mutex_unlock(&ksu_policy_mutex);
++#else
+     mutex_unlock(&selinux_state.policy_mutex);
++#endif
+ out_free:
+     kvfree(payload);
+ 
+diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
+index 569a003..ffb7f1c 100644
+--- a/kernel/selinux/sepolicy.c
++++ b/kernel/selinux/sepolicy.c
+@@ -13,6 +13,9 @@
+ #include "sepolicy.h"
+ #include "klog.h" // IWYU pragma: keep
+ #include "ss/symtab.h"
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#define selinux_policy selinux_ss
++#endif
+ 
+ #ifdef KSU_SUSFS_HAS_TYPE_REGISTRATION
+ extern int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 type, u32 orig_avd_allowed);
 diff --git a/kernel/sulog/event.c b/kernel/sulog/event.c
 index 57b2b82..832e70a 100644
 --- a/kernel/sulog/event.c
