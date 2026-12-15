@@ -68,6 +68,56 @@ index 878eb37..605977f 100644
  #include <linux/uaccess.h>
  #include <asm/current.h>
  #include <linux/cred.h>
+diff --git a/kernel/hook/arm64/patch_memory.c b/kernel/hook/arm64/patch_memory.c
+index 185557c..ab3a3e1 100644
+--- a/kernel/hook/arm64/patch_memory.c
++++ b/kernel/hook/arm64/patch_memory.c
+@@ -13,6 +13,7 @@
+ #include "linux/stop_machine.h"
+ #include "asm/cacheflush.h"
+ #include "asm-generic/fixmap.h"
++#include <linux/version.h>
+ 
+ // https://github.com/fuqiuluo/ovo/blob/f7da411458e87d32438dc14fce5a3313ed0c967e/ovo/mmuhack.c#L21
+ 
+@@ -69,7 +70,11 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
+     if (!pte_present(*pte))
+         goto fail;
+ 
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    return (pte_pfn(*pte) << PAGE_SHIFT) + (addr & ~PAGE_MASK);
++#else
+     return __pte_to_phys(*pte) + ((addr & ~PAGE_MASK));
++#endif
+ 
+ fail:
+     *err = -ENOENT;
+@@ -92,8 +97,12 @@ fail:
+ #define ksu_flush_icache(start, end) caches_clean_inval_pou(start, end)
+ #else
+ #define ksu_flush_dcache(start, sz) __flush_dcache_area((void *)start, sz)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#define ksu_flush_icache(start, end) flush_icache_range(start, end)
++#else
+ #define ksu_flush_icache(start, end) __flush_icache_range(start, end)
+ #endif
++#endif
+ 
+ struct patch_text_info {
+     void *dst;
+@@ -135,7 +144,12 @@ static int ksu_patch_text_nosync(void *dst, void *src, size_t len, int flags)
+ 
+     void *map = set_fixmap_offset(FIX_TEXT_POKE0, phy);
+ 
++    #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    memcpy(map, src, len);
++    ret = 0;
++#else
+     ret = (int)copy_to_kernel_nofault(map, src, len);
++#endif
+ 
+     clear_fixmap(FIX_TEXT_POKE0);
+ 
 diff --git a/kernel/hook/riscv64/patch_memory.c b/kernel/hook/riscv64/patch_memory.c
 index f10b925..98d233c 100644
 --- a/kernel/hook/riscv64/patch_memory.c
