@@ -653,7 +653,7 @@ index 569ab15..ecefa50 100644
      kvfree(payload);
  
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
-index 569a003..59b303a 100644
+index 569a003..abc87a2 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
 @@ -9,10 +9,14 @@
@@ -748,14 +748,14 @@ index 569a003..59b303a 100644
      struct filename_trans_key key;
      key.ttype = tgt->value;
      key.tclass = cls->value;
-@@ -629,6 +672,7 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
-     db->compat_filename_trans_count++;
-     return ebitmap_set_bit(&trans->stypes, src->value - 1, 1) == 0;
- 
+@@ -635,6 +678,7 @@ free_key:
+     kfree(new_key);
+ free_trans:
+     kfree(trans);
 +#endif
- free_name:
-     kfree(new_key->name);
- free_key:
+ out:
+     return false;
+ }
 @@ -699,6 +743,19 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
          return false;
      }
