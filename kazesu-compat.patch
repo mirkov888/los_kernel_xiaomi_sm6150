@@ -1,0 +1,19 @@
+--- a/KernelSU/kernel/policy/su_request.c
++++ b/KernelSU/kernel/policy/su_request.c
+@@ -6,6 +6,7 @@
+ #include <linux/list.h>
+ #include <linux/mutex.h>
+ #include <linux/pid.h>
++#include <linux/ratelimit.h>
+ #include <linux/sched.h>
+ #include <linux/slab.h>
+ #include <linux/spinlock.h>
+--- a/KernelSU/kernel/feature/veil.c
++++ b/KernelSU/kernel/feature/veil.c
+@@ -24,5 +24,6 @@
+ #include <linux/mutex.h>
+ #include <linux/poll.h>
+ #include <linux/ptrace.h>
++#include <linux/ratelimit.h>
+ #include <linux/sched.h>
+ #include <linux/slab.h>
