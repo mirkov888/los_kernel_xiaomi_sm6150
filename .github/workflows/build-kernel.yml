@@ -208,6 +208,10 @@ jobs:
           if [ "$VARIANT" = "finasu" ]; then
             EXTRA_MAKE_ARGS="KSU_EXPECTED_SIZE=0x2cc KSU_EXPECTED_HASH=2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"
           fi
+          if [ "$VARIANT" = "kazesu" ]; then
+            make O=out ARCH=arm64 headers_install
+            test -f out/usr/include/linux/unistd.h
+          fi
           make -k -j"$(nproc --all)" O=out ARCH=arm64 $EXTRA_MAKE_ARGS
           cp out/.config out/mora-defconfig.txt
           ls -la out/arch/arm64/boot/
