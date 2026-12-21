@@ -77,12 +77,15 @@ jobs:
         run: |
           test -f kazesu.config || { echo "::error::kazesu.config tidak ada di root repo."; exit 1; }
           test -f kazesu-hooks.patch || { echo "::error::kazesu-hooks.patch tidak ada di root repo."; exit 1; }
+          test -f kazesu-compat.patch || { echo "::error::kazesu-compat.patch tidak ada di root repo."; exit 1; }
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           rm -rf drivers/kernelsu
           git clone --depth 1 --branch v4.3.0 https://github.com/KazeSU/KazeSU.git KernelSU
           ln -s ../KernelSU/kernel drivers/kernelsu
           test -e drivers/kernelsu/Kconfig
+          git apply --check kazesu-compat.patch
+          git apply kazesu-compat.patch
           git apply --check kazesu-hooks.patch
           git apply kazesu-hooks.patch
           grep -rn 'ksu_handle_newfstat_ret\|ksu_handle_fstat64_ret\|ksu_handle_sys_reboot' fs/stat.c kernel/reboot.c | head
@@ -205,7 +208,7 @@ jobs:
           if [ "$VARIANT" = "finasu" ]; then
             EXTRA_MAKE_ARGS="KSU_EXPECTED_SIZE=0x2cc KSU_EXPECTED_HASH=2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"
           fi
-          make -j"$(nproc --all)" O=out ARCH=arm64 $EXTRA_MAKE_ARGS
+          make -k -j"$(nproc --all)" O=out ARCH=arm64 $EXTRA_MAKE_ARGS
           cp out/.config out/mora-defconfig.txt
           ls -la out/arch/arm64/boot/
 
