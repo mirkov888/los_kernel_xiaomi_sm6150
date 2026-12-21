@@ -17,3 +17,16 @@
 +#include <linux/ratelimit.h>
  #include <linux/sched.h>
  #include <linux/slab.h>
+--- a/KernelSU/kernel/runtime/ksud_integration.c
++++ b/KernelSU/kernel/runtime/ksud_integration.c
+@@ -42,9 +42,9 @@
+ #include "compat/kernel_compat.h"
+ #include "policy/feature.h"
+ #include "selinux/selinux.h"
+ #include "manager/throne_tracker.h"
++#include "preinit/preinit.h"
+ #if defined(CONFIG_KSU_TRACEPOINT_HOOK) || defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)
+ #include "hook/syscall_hook.h"
+ #include "hook/syscall_event_bridge.h"
+-#include "preinit/preinit.h"
+ #endif
