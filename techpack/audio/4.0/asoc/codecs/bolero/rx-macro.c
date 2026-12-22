@@ -13,9 +13,6 @@
 #include <sound/pcm_params.h>
 #include <sound/soc-dapm.h>
 #include <sound/tlv.h>
-#include <sound/control.h>
-#include <linux/kobject.h>
-#include <linux/sysfs.h>
 #include <soc/swr-common.h>
 #include <soc/swr-wcd.h>
 
@@ -437,16 +434,6 @@ struct rx_macro_priv {
 	struct work_struct rx_macro_add_child_devices_work;
 	struct device_node *rx_swr_gpio_p;
 	struct snd_soc_codec *codec;
-	/* Mora audio sound control, default 0 = no-op */
-	struct kobject *mora_kobj;
-	struct mutex mora_lock;
-	int mora_hp_offset;
-	int mora_spk_offset;
-	s8 mora_hp_base[2];
-	long mora_spk_base[2];
-	bool mora_hp_base_set;
-	bool mora_spk_base_set;
-	u32 mora_last_rate;
 	unsigned long active_ch_mask[RX_MACRO_MAX_DAIS];
 	unsigned long active_ch_cnt[RX_MACRO_MAX_DAIS];
 	u16 bit_width[RX_MACRO_MAX_DAIS];
@@ -467,7 +454,6 @@ struct rx_macro_priv {
 	u16 default_clk_id;
 };
 
-static void mora_apply_hp_gain(struct rx_macro_priv *rx_priv);
 static struct snd_soc_dai_driver rx_macro_dai[];
 static const DECLARE_TLV_DB_SCALE(digital_gain, 0, 1, 0);
 
@@ -1078,7 +1064,6 @@ static int rx_macro_hw_params(struct snd_pcm_substream *substream,
 			return ret;
 		}
 		rx_priv->bit_width[dai->id] = params_width(params);
-		rx_priv->mora_last_rate = params_rate(params);
 		break;
 	case SNDRV_PCM_STREAM_CAPTURE:
 	default:
@@ -1661,8 +1646,6 @@ static int rx_macro_enable_main_path(struct snd_soc_dapm_widget *w,
 	case SND_SOC_DAPM_POST_PMU:
 		snd_soc_write(codec, gain_reg,
 			snd_soc_read(codec, gain_reg));
-		if (rx_priv->mora_hp_offset)
-			mora_apply_hp_gain(rx_priv);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		rx_macro_enable_interp_clk(codec, event, w->shift);
@@ -3766,8 +3749,6 @@ static int rx_macro_init(struct snd_soc_codec *codec)
 				rx_macro_reg_init[i].val);
 
 	rx_priv->codec = codec;
-	if (rx_priv->mora_hp_offset)
-		mora_apply_hp_gain(rx_priv);
 	rx_macro_init_bcl_pmic_reg(codec);
 
 	return 0;
@@ -3905,239 +3886,6 @@ static void rx_macro_init_ops(struct macro_ops *ops, char __iomem *rx_io_base)
 	ops->set_port_map = rx_macro_set_port_map;
 }
 
-
-/* Mora audio paket 1: /sys/kernel/mora/ sound control.
- * Offset -6..+6 langkah register, default 0 = perilaku
- * persis tanpa paket ini. Baseline ditangkap sekali saat
- * offset masih 0; reset ke 0 membuang baseline supaya
- * nilai HAL terbaru ditangkap lagi pada offset berikut. */
-static void mora_apply_hp_gain(struct rx_macro_priv *rx_priv)
-{
-	struct snd_soc_codec *codec = rx_priv->codec;
-	int i, val;
-
-	if (!codec)
-		return;
-	if (!rx_priv->mora_hp_base_set) {
-		for (i = 0; i < 2; i++)
-			rx_priv->mora_hp_base[i] =
-				(s8)snd_soc_read(codec,
-					BOLERO_CDC_RX_RX0_RX_VOL_CTL +
-					i * RX_MACRO_RX_PATH_OFFSET);
-		rx_priv->mora_hp_base_set = true;
-	}
-	for (i = 0; i < 2; i++) {
-		val = clamp_t(int, rx_priv->mora_hp_base[i] +
-			      rx_priv->mora_hp_offset, -84, 40);
-		snd_soc_write(codec, BOLERO_CDC_RX_RX0_RX_VOL_CTL +
-			      i * RX_MACRO_RX_PATH_OFFSET, val & 0xff);
-	}
-	if (!rx_priv->mora_hp_offset)
-		rx_priv->mora_hp_base_set = false;
-}
-
-static struct snd_kcontrol *mora_find_ctl(struct rx_macro_priv *rx_priv,
-					  const char *name)
-{
-	struct snd_soc_codec *codec = rx_priv->codec;
-	struct snd_ctl_elem_id id = {0};
-
-	if (!codec || !codec->component.card ||
-	    !codec->component.card->snd_card)
-		return NULL;
-	id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
-	strlcpy(id.name, name, sizeof(id.name));
-	return snd_ctl_find_id(codec->component.card->snd_card, &id);
-}
-
-/* Speaker lewat kcontrol WSA di card yang sama. Kedua
- * kontrol dicari dulu; tidak ada = -ENODEV tanpa tulis
- * parsial. User value S8 = reg + 84, range 0..124. */
-static int mora_apply_spk_gain(struct rx_macro_priv *rx_priv)
-{
-	struct snd_kcontrol *ctl[2];
-	struct snd_ctl_elem_value uval;
-	int i, ret;
-
-	ctl[0] = mora_find_ctl(rx_priv, "WSA_RX0 Digital Volume");
-	ctl[1] = mora_find_ctl(rx_priv, "WSA_RX1 Digital Volume");
-	if (!ctl[0] || !ctl[1] || !ctl[0]->get || !ctl[1]->get ||
-	    !ctl[0]->put || !ctl[1]->put)
-		return -ENODEV;
-	if (!rx_priv->mora_spk_base_set) {
-		for (i = 0; i < 2; i++) {
-			memset(&uval, 0, sizeof(uval));
-			ret = ctl[i]->get(ctl[i], &uval);
-			if (ret)
-				return ret;
-			rx_priv->mora_spk_base[i] =
-				uval.value.integer.value[0];
-		}
-		rx_priv->mora_spk_base_set = true;
-	}
-	for (i = 0; i < 2; i++) {
-		memset(&uval, 0, sizeof(uval));
-		uval.value.integer.value[0] =
-			clamp_t(long, rx_priv->mora_spk_base[i] +
-				rx_priv->mora_spk_offset, 0, 124);
-		ret = ctl[i]->put(ctl[i], &uval);
-		if (ret)
-			return ret;
-	}
-	if (!rx_priv->mora_spk_offset)
-		rx_priv->mora_spk_base_set = false;
-	return 0;
-}
-
-
-static struct rx_macro_priv *mora_rx_priv;
-
-static ssize_t mora_hp_gain_show(struct kobject *kobj,
-				 struct kobj_attribute *attr, char *buf)
-{
-	if (!mora_rx_priv)
-		return -ENODEV;
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
-			 mora_rx_priv->mora_hp_offset);
-}
-
-static ssize_t mora_hp_gain_store(struct kobject *kobj,
-				  struct kobj_attribute *attr,
-				  const char *buf, size_t count)
-{
-	struct rx_macro_priv *rx_priv = mora_rx_priv;
-	int val;
-
-	if (!rx_priv)
-		return -ENODEV;
-	if (kstrtoint(buf, 10, &val) || val < -6 || val > 6)
-		return -EINVAL;
-	mutex_lock(&rx_priv->mora_lock);
-	rx_priv->mora_hp_offset = val;
-	mora_apply_hp_gain(rx_priv);
-	mutex_unlock(&rx_priv->mora_lock);
-	return count;
-}
-
-static ssize_t mora_spk_gain_show(struct kobject *kobj,
-				  struct kobj_attribute *attr, char *buf)
-{
-	if (!mora_rx_priv)
-		return -ENODEV;
-	return scnprintf(buf, PAGE_SIZE, "%d\n",
-			 mora_rx_priv->mora_spk_offset);
-}
-
-static ssize_t mora_spk_gain_store(struct kobject *kobj,
-				   struct kobj_attribute *attr,
-				   const char *buf, size_t count)
-{
-	struct rx_macro_priv *rx_priv = mora_rx_priv;
-	int val, ret;
-
-	if (!rx_priv)
-		return -ENODEV;
-	if (kstrtoint(buf, 10, &val) || val < -6 || val > 6)
-		return -EINVAL;
-	mutex_lock(&rx_priv->mora_lock);
-	if (val == rx_priv->mora_spk_offset) {
-		mutex_unlock(&rx_priv->mora_lock);
-		return count;
-	}
-	{
-		int old = rx_priv->mora_spk_offset;
-
-		rx_priv->mora_spk_offset = val;
-		ret = mora_apply_spk_gain(rx_priv);
-		if (ret)
-			rx_priv->mora_spk_offset = old;
-	}
-	mutex_unlock(&rx_priv->mora_lock);
-	return ret ? ret : count;
-}
-
-static ssize_t mora_rate_cur_show(struct kobject *kobj,
-				  struct kobj_attribute *attr, char *buf)
-{
-	if (!mora_rx_priv)
-		return -ENODEV;
-	return scnprintf(buf, PAGE_SIZE, "%u\n",
-			 mora_rx_priv->mora_last_rate);
-}
-
-static ssize_t mora_rate_max_show(struct kobject *kobj,
-				  struct kobj_attribute *attr, char *buf)
-{
-	return scnprintf(buf, PAGE_SIZE, "384000\n");
-}
-
-static ssize_t mora_status_show(struct kobject *kobj,
-				struct kobj_attribute *attr, char *buf)
-{
-	struct rx_macro_priv *rx_priv = mora_rx_priv;
-
-	if (!rx_priv)
-		return -ENODEV;
-	return scnprintf(buf, PAGE_SIZE,
-		"codec=WCD937x/BoleroRX hp_gain=%d spk_gain=%d rate_cur=%u rate_max=384000\n",
-		rx_priv->mora_hp_offset, rx_priv->mora_spk_offset,
-		rx_priv->mora_last_rate);
-}
-
-static struct kobj_attribute mora_hp_gain_attr =
-	__ATTR(audio_hp_gain, 0644, mora_hp_gain_show, mora_hp_gain_store);
-static struct kobj_attribute mora_spk_gain_attr =
-	__ATTR(audio_spk_gain, 0644, mora_spk_gain_show, mora_spk_gain_store);
-static struct kobj_attribute mora_rate_cur_attr =
-	__ATTR(audio_rate_cur, 0444, mora_rate_cur_show, NULL);
-static struct kobj_attribute mora_rate_max_attr =
-	__ATTR(audio_rate_max, 0444, mora_rate_max_show, NULL);
-static struct kobj_attribute mora_status_attr =
-	__ATTR(audio_status, 0444, mora_status_show, NULL);
-
-static struct attribute *mora_attrs[] = {
-	&mora_hp_gain_attr.attr,
-	&mora_spk_gain_attr.attr,
-	&mora_rate_cur_attr.attr,
-	&mora_rate_max_attr.attr,
-	&mora_status_attr.attr,
-	NULL,
-};
-
-static const struct attribute_group mora_attr_group = {
-	.attrs = mora_attrs,
-};
-
-/* Gagal buat sysfs tidak menggagalkan probe audio. */
-static void mora_sysfs_init(struct rx_macro_priv *rx_priv)
-{
-	int ret;
-
-	mora_rx_priv = rx_priv;
-	rx_priv->mora_kobj = kobject_create_and_add("mora", kernel_kobj);
-	if (!rx_priv->mora_kobj) {
-		dev_warn(rx_priv->dev, "mora: kobject gagal, sysfs off\n");
-		return;
-	}
-	ret = sysfs_create_group(rx_priv->mora_kobj, &mora_attr_group);
-	if (ret) {
-		dev_warn(rx_priv->dev, "mora: sysfs group gagal %d\n", ret);
-		kobject_put(rx_priv->mora_kobj);
-		rx_priv->mora_kobj = NULL;
-	}
-}
-
-static void mora_sysfs_exit(struct rx_macro_priv *rx_priv)
-{
-	if (rx_priv->mora_kobj) {
-		sysfs_remove_group(rx_priv->mora_kobj, &mora_attr_group);
-		kobject_put(rx_priv->mora_kobj);
-		rx_priv->mora_kobj = NULL;
-	}
-	if (mora_rx_priv == rx_priv)
-		mora_rx_priv = NULL;
-}
-
 static int rx_macro_probe(struct platform_device *pdev)
 {
 	struct macro_ops ops = {0};
@@ -4247,7 +3995,6 @@ static int rx_macro_probe(struct platform_device *pdev)
 
 	dev_set_drvdata(&pdev->dev, rx_priv);
 	mutex_init(&rx_priv->mclk_lock);
-	mutex_init(&rx_priv->mora_lock);
 	mutex_init(&rx_priv->swr_clk_lock);
 	rx_macro_init_ops(&ops, rx_io_base);
 
@@ -4257,7 +4004,6 @@ static int rx_macro_probe(struct platform_device *pdev)
 			"%s: register macro failed\n", __func__);
 		goto err_reg_macro;
 	}
-	mora_sysfs_init(rx_priv);
 	schedule_work(&rx_priv->rx_macro_add_child_devices_work);
 	pm_runtime_set_autosuspend_delay(&pdev->dev, AUTO_SUSPEND_DELAY);
 	pm_runtime_use_autosuspend(&pdev->dev);
@@ -4289,9 +4035,7 @@ static int rx_macro_remove(struct platform_device *pdev)
 
 	pm_runtime_disable(&pdev->dev);
 	pm_runtime_set_suspended(&pdev->dev);
-	mora_sysfs_exit(rx_priv);
 	bolero_unregister_macro(&pdev->dev, RX_MACRO);
-	mutex_destroy(&rx_priv->mora_lock);
 	mutex_destroy(&rx_priv->mclk_lock);
 	mutex_destroy(&rx_priv->swr_clk_lock);
 	kfree(rx_priv->swr_ctrl_data);
