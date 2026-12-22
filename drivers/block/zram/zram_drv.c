@@ -1763,7 +1763,6 @@ static ssize_t disksize_store(struct device *dev,
 	struct zcomp *comp;
 	struct zram *zram = dev_to_zram(dev);
 	int err;
-	u32 prio;
 	static bool zram_size_set_once;
 
 	if (!zram_size_set_once) {
@@ -1771,7 +1770,12 @@ static ssize_t disksize_store(struct device *dev,
 		zram_size_set_once = true;
 		pr_info("Setting zRAM size to %llu GB", disksize / 1073741824);
 	} else {
-		disksize = PAGE_ALIGN(disksize);
+		/* Bug lama: buf tidak pernah di-parse, disksize berisi
+		 * nilai stack tak terinisialisasi sehingga setiap
+		 * recreate sesudah reset FAIL (EINVAL/ENOMEM acak).
+		 * Parse ukuran yang diminta (byte atau suffix M/G
+		 * via memparse, sama seperti limit_pages_store). */
+		disksize = memparse(buf, NULL);
 		if (!disksize)
 			return -EINVAL;
 	}
