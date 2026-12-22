@@ -396,8 +396,12 @@ struct rx_macro_priv {
 	int mora_hp_offset;
 	int mora_spk_offset;
 	int mora_mic_offset;
+	int mora_hp_balance;
+	int mora_spk_balance;
 	s8 mora_hp_base[2];
+	s8 mora_hp_last[2];
 	long mora_spk_base[2];
+	long mora_spk_last[2];
 	s8 mora_mic_base[2];
 	s8 mora_mic_last[2];
 	bool mora_hp_base_set;
@@ -407,6 +411,7 @@ struct rx_macro_priv {
 };
 
 static void mora_apply_hp_gain(struct rx_macro_priv *rx_priv);
+static void mora_hp_reapply(struct rx_macro_priv *rx_priv);
 
 static struct snd_soc_dai_driver rx_macro_dai[];
 static const DECLARE_TLV_DB_SCALE(digital_gain, 0, 1, 0);
@@ -1496,8 +1501,8 @@ static int rx_macro_enable_mix_path(struct snd_soc_dapm_widget *w,
 	case SND_SOC_DAPM_POST_PMU:
 		snd_soc_write(codec, gain_reg,
 			snd_soc_read(codec, gain_reg));
-		if (rx_priv->mora_hp_offset)
-			mora_apply_hp_gain(rx_priv);
+		if (rx_priv->mora_hp_offset || rx_priv->mora_hp_balance)
+			mora_hp_reapply(rx_priv);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		/* Clk Disable */
@@ -1584,6 +1589,9 @@ static int rx_macro_enable_main_path(struct snd_soc_dapm_widget *w,
 	case SND_SOC_DAPM_POST_PMU:
 		snd_soc_write(codec, gain_reg,
 			snd_soc_read(codec, gain_reg));
+		/* Mora paket 3: main path juga, bukan hanya mix path */
+		if (rx_priv->mora_hp_offset || rx_priv->mora_hp_balance)
+			mora_hp_reapply(rx_priv);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		rx_macro_enable_interp_clk(codec, event, w->shift);
@@ -3476,7 +3484,7 @@ static int rx_macro_init(struct snd_soc_codec *codec)
 	snd_soc_update_bits(codec, BOLERO_CDC_RX_RX2_RX_PATH_CFG3, 0x03, 0x02);
 
 	rx_priv->codec = codec;
-	if (rx_priv->mora_hp_offset)
+	if (rx_priv->mora_hp_offset || rx_priv->mora_hp_balance)
 		mora_apply_hp_gain(rx_priv);
 	rx_macro_init_bcl_pmic_reg(codec);
 
@@ -3636,13 +3644,51 @@ static void mora_apply_hp_gain(struct rx_macro_priv *rx_priv)
 		rx_priv->mora_hp_base_set = true;
 	}
 	for (i = 0; i < 2; i++) {
+		/* Balance: sisi dipilih diangkat, sisi lain tetap.
+		 * Negatif = kiri (RX0), positif = kanan (RX1),
+		 * sama seperti slider HPLRBAL modul. */
+		int bal = 0;
+
+		if (i == 0 && rx_priv->mora_hp_balance < 0)
+			bal = -rx_priv->mora_hp_balance;
+		if (i == 1 && rx_priv->mora_hp_balance > 0)
+			bal = rx_priv->mora_hp_balance;
 		val = clamp_t(int, rx_priv->mora_hp_base[i] +
-			      rx_priv->mora_hp_offset, -84, 40);
+			      rx_priv->mora_hp_offset + bal, -84, 40);
 		snd_soc_write(codec, BOLERO_CDC_RX_RX0_RX_VOL_CTL +
 			      i * RX_MACRO_RX_PATH_OFFSET, val & 0xff);
+		rx_priv->mora_hp_last[i] = val;
 	}
-	if (!rx_priv->mora_hp_offset)
+	if (!rx_priv->mora_hp_offset && !rx_priv->mora_hp_balance)
 		rx_priv->mora_hp_base_set = false;
+}
+
+/* DAPM POST_PMU: bila register bukan tulisan terakhir kita,
+ * HAL baru menulis baseline rute ini; baseline mengikuti HAL
+ * (pola mic paket 2), offset+balance tetap di atasnya.
+ * Pemanggil memegang mora_lock? Tidak: fungsi ini mengunci
+ * sendiri, jadi jangan dipanggil dari store sysfs. */
+static void mora_hp_reapply(struct rx_macro_priv *rx_priv)
+{
+	struct snd_soc_codec *codec = rx_priv->codec;
+	int i;
+	s8 cur;
+
+	if (!codec || (!rx_priv->mora_hp_offset &&
+		       !rx_priv->mora_hp_balance))
+		return;
+	mutex_lock(&rx_priv->mora_lock);
+	if (rx_priv->mora_hp_base_set) {
+		for (i = 0; i < 2; i++) {
+			cur = (s8)snd_soc_read(codec,
+				BOLERO_CDC_RX_RX0_RX_VOL_CTL +
+				i * RX_MACRO_RX_PATH_OFFSET);
+			if (cur != rx_priv->mora_hp_last[i])
+				rx_priv->mora_hp_base[i] = cur;
+		}
+	}
+	mora_apply_hp_gain(rx_priv);
+	mutex_unlock(&rx_priv->mora_lock);
 }
 
 static struct snd_kcontrol *mora_find_ctl(struct rx_macro_priv *rx_priv,
@@ -3685,21 +3731,65 @@ static int mora_apply_spk_gain(struct rx_macro_priv *rx_priv)
 		rx_priv->mora_spk_base_set = true;
 	}
 	for (i = 0; i < 2; i++) {
+		/* Balance: positif = WSA_RX0 diangkat, negatif =
+		 * WSA_RX1. Modul memetakan atas/bawah + swap ke
+		 * tanda ini sebelum menulis node. */
+		int bal = 0;
+
+		if (i == 0 && rx_priv->mora_spk_balance > 0)
+			bal = rx_priv->mora_spk_balance;
+		if (i == 1 && rx_priv->mora_spk_balance < 0)
+			bal = -rx_priv->mora_spk_balance;
 		memset(&uval, 0, sizeof(uval));
 		uval.value.integer.value[0] =
 			clamp_t(long, rx_priv->mora_spk_base[i] +
-				rx_priv->mora_spk_offset, 0, 124);
+				rx_priv->mora_spk_offset + bal, 0, 124);
 		ret = ctl[i]->put(ctl[i], &uval);
 		if (ret)
 			return ret;
+		rx_priv->mora_spk_last[i] =
+			uval.value.integer.value[0];
 	}
-	if (!rx_priv->mora_spk_offset)
+	if (!rx_priv->mora_spk_offset && !rx_priv->mora_spk_balance)
 		rx_priv->mora_spk_base_set = false;
 	return 0;
 }
 
 
 static struct rx_macro_priv *mora_rx_priv;
+
+/* Mora paket 3: dipanggil wsa-macro di POST_PMU interpolator
+ * sesudah driver menulis ulang gain WSA. Baseline mengikuti
+ * HAL per kanal seperti mic. Kanal earpiece (RX0 mode ear)
+ * tidak dipanggil dari wsa-macro, gain ear tidak ditimpa. */
+void mora_spk_reapply(unsigned int channel)
+{
+	struct rx_macro_priv *rx_priv = mora_rx_priv;
+	struct snd_kcontrol *ctl;
+	struct snd_ctl_elem_value uval;
+	int ret;
+
+	if (!rx_priv || channel > 1 ||
+	    (!rx_priv->mora_spk_offset && !rx_priv->mora_spk_balance))
+		return;
+	mutex_lock(&rx_priv->mora_lock);
+	if (rx_priv->mora_spk_base_set) {
+		ctl = mora_find_ctl(rx_priv, channel ?
+			"WSA_RX1 Digital Volume" :
+			"WSA_RX0 Digital Volume");
+		if (ctl && ctl->get) {
+			memset(&uval, 0, sizeof(uval));
+			ret = ctl->get(ctl, &uval);
+			if (!ret && uval.value.integer.value[0] !=
+			    rx_priv->mora_spk_last[channel])
+				rx_priv->mora_spk_base[channel] =
+					uval.value.integer.value[0];
+		}
+	}
+	mora_apply_spk_gain(rx_priv);
+	mutex_unlock(&rx_priv->mora_lock);
+}
+EXPORT_SYMBOL(mora_spk_reapply);
 
 /* Mora audio paket 2: gain mikrofon persisten DEC0/DEC1.
  * Register TX_DEC0/1 VOL_CTL stride 0x80 sama seperti RX
@@ -3849,6 +3939,67 @@ static ssize_t mora_mic_gain_store(struct kobject *kobj,
 	return count;
 }
 
+static ssize_t mora_hp_balance_show(struct kobject *kobj,
+				  struct kobj_attribute *attr, char *buf)
+{
+	if (!mora_rx_priv)
+		return -ENODEV;
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 mora_rx_priv->mora_hp_balance);
+}
+
+static ssize_t mora_hp_balance_store(struct kobject *kobj,
+				   struct kobj_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct rx_macro_priv *rx_priv = mora_rx_priv;
+	int val;
+
+	if (!rx_priv)
+		return -ENODEV;
+	if (kstrtoint(buf, 10, &val) || val < -6 || val > 6)
+		return -EINVAL;
+	mutex_lock(&rx_priv->mora_lock);
+	rx_priv->mora_hp_balance = val;
+	mora_apply_hp_gain(rx_priv);
+	mutex_unlock(&rx_priv->mora_lock);
+	return count;
+}
+
+static ssize_t mora_spk_balance_show(struct kobject *kobj,
+				  struct kobj_attribute *attr, char *buf)
+{
+	if (!mora_rx_priv)
+		return -ENODEV;
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 mora_rx_priv->mora_spk_balance);
+}
+
+static ssize_t mora_spk_balance_store(struct kobject *kobj,
+				   struct kobj_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct rx_macro_priv *rx_priv = mora_rx_priv;
+	int val, old, ret;
+
+	if (!rx_priv)
+		return -ENODEV;
+	if (kstrtoint(buf, 10, &val) || val < -6 || val > 6)
+		return -EINVAL;
+	mutex_lock(&rx_priv->mora_lock);
+	if (val == rx_priv->mora_spk_balance) {
+		mutex_unlock(&rx_priv->mora_lock);
+		return count;
+	}
+	old = rx_priv->mora_spk_balance;
+	rx_priv->mora_spk_balance = val;
+	ret = mora_apply_spk_gain(rx_priv);
+	if (ret)
+		rx_priv->mora_spk_balance = old;
+	mutex_unlock(&rx_priv->mora_lock);
+	return ret ? ret : count;
+}
+
 static ssize_t mora_rate_cur_show(struct kobject *kobj,
 				  struct kobj_attribute *attr, char *buf)
 {
@@ -3872,9 +4023,10 @@ static ssize_t mora_status_show(struct kobject *kobj,
 	if (!rx_priv)
 		return -ENODEV;
 	return scnprintf(buf, PAGE_SIZE,
-		"codec=WCD937x/BoleroRX hp_gain=%d spk_gain=%d mic_gain=%d rate_cur=%u rate_max=384000\n",
+		"codec=WCD937x/BoleroRX hp_gain=%d spk_gain=%d mic_gain=%d hp_balance=%d spk_balance=%d rate_cur=%u rate_max=384000\n",
 		rx_priv->mora_hp_offset, rx_priv->mora_spk_offset,
-		rx_priv->mora_mic_offset,
+		rx_priv->mora_mic_offset, rx_priv->mora_hp_balance,
+		rx_priv->mora_spk_balance,
 		rx_priv->mora_last_rate);
 }
 
@@ -3884,6 +4036,12 @@ static struct kobj_attribute mora_spk_gain_attr =
 	__ATTR(audio_spk_gain, 0644, mora_spk_gain_show, mora_spk_gain_store);
 static struct kobj_attribute mora_mic_gain_attr =
 	__ATTR(audio_mic_gain, 0644, mora_mic_gain_show, mora_mic_gain_store);
+static struct kobj_attribute mora_hp_balance_attr =
+	__ATTR(audio_hp_balance, 0644, mora_hp_balance_show,
+	       mora_hp_balance_store);
+static struct kobj_attribute mora_spk_balance_attr =
+	__ATTR(audio_spk_balance, 0644, mora_spk_balance_show,
+	       mora_spk_balance_store);
 static struct kobj_attribute mora_rate_cur_attr =
 	__ATTR(audio_rate_cur, 0444, mora_rate_cur_show, NULL);
 static struct kobj_attribute mora_rate_max_attr =
@@ -3895,6 +4053,8 @@ static struct attribute *mora_attrs[] = {
 	&mora_hp_gain_attr.attr,
 	&mora_spk_gain_attr.attr,
 	&mora_mic_gain_attr.attr,
+	&mora_hp_balance_attr.attr,
+	&mora_spk_balance_attr.attr,
 	&mora_rate_cur_attr.attr,
 	&mora_rate_max_attr.attr,
 	&mora_status_attr.attr,

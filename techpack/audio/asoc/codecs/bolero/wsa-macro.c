@@ -26,6 +26,10 @@
 #include "wsa-macro.h"
 #include "../msm-cdc-pinctrl.h"
 
+/* Mora paket 3: definisi di rx-macro.c (node
+ * /sys/kernel/mora/audio_spk_balance). */
+extern void mora_spk_reapply(unsigned int channel);
+
 #define WSA_MACRO_MAX_OFFSET 0x1000
 
 #define WSA_MACRO_RX_RATES (SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |\
@@ -1555,6 +1559,14 @@ static int wsa_macro_enable_interpolator(struct snd_soc_dapm_widget *w,
 		snd_soc_write(codec, gain_reg, val);
 		wsa_macro_config_ear_spkr_gain(codec, wsa_priv,
 						event, gain_reg);
+		/* Mora paket 3: gain+balance speaker persisten.
+		 * Kanal RX0 mode earpiece dilewati supaya gain
+		 * ear di atas tidak ditimpa baseline speaker. */
+		if (!(gain_reg == BOLERO_CDC_WSA_RX0_RX_VOL_CTL &&
+		      wsa_priv->comp_enabled[WSA_MACRO_COMP1] &&
+		      wsa_priv->ear_spkr_gain != 0))
+			mora_spk_reapply(
+				gain_reg == BOLERO_CDC_WSA_RX1_RX_VOL_CTL);
 		break;
 	case SND_SOC_DAPM_POST_PMD:
 		wsa_macro_config_compander(codec, w->shift, event);
