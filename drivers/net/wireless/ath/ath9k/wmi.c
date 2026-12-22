@@ -269,7 +269,7 @@ int ath9k_wmi_connect(struct htc_target *htc, struct wmi *wmi,
 	connect.ep_callbacks.rx = ath9k_wmi_ctrl_rx;
 	connect.service_id = WMI_CONTROL_SVC;
 
-	ret = htc_connect_service(htc, &connect, &wmi->ctrl_epid);
+	ret = ath9k_htc_host_connect_service(htc, &connect, &wmi->ctrl_epid);
 	if (ret)
 		return ret;
 
@@ -299,7 +299,7 @@ static int ath9k_wmi_cmd_issue(struct wmi *wmi,
 	wmi->last_seq_id = wmi->tx_seq_id;
 	spin_unlock_irqrestore(&wmi->wmi_lock, flags);
 
-	return htc_send_epid(wmi->htc, skb, wmi->ctrl_epid);
+	return ath9k_htc_host_send_epid(wmi->htc, skb, wmi->ctrl_epid);
 }
 
 int ath9k_wmi_cmd(struct wmi *wmi, enum wmi_cmd_id cmd_id,

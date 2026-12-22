@@ -134,7 +134,7 @@ static inline int ath9k_htc_connect_svc(struct ath9k_htc_priv *priv,
 	req.ep_callbacks.rx = ath9k_htc_rxep;
 	req.ep_callbacks.tx = tx;
 
-	return htc_connect_service(priv->htc, &req, ep_id);
+	return ath9k_htc_host_connect_service(priv->htc, &req, ep_id);
 }
 
 static int ath9k_init_htc_services(struct ath9k_htc_priv *priv, u16 devid,
@@ -207,7 +207,7 @@ static int ath9k_init_htc_services(struct ath9k_htc_priv *priv, u16 devid,
 	else
 		priv->htc->credits = 33;
 
-	ret = htc_init(priv->htc);
+	ret = ath9k_htc_host_init(priv->htc);
 	if (ret)
 		goto err;
 

@@ -229,7 +229,7 @@ err:
 
 /* HTC APIs */
 
-int htc_init(struct htc_target *target)
+int ath9k_htc_host_init(struct htc_target *target)
 {
 	int ret;
 
@@ -240,7 +240,7 @@ int htc_init(struct htc_target *target)
 	return htc_setup_complete(target);
 }
 
-int htc_connect_service(struct htc_target *target,
+int ath9k_htc_host_connect_service(struct htc_target *target,
 		     struct htc_service_connreq *service_connreq,
 		     enum htc_endpoint_id *conn_rsp_epid)
 {
@@ -304,7 +304,7 @@ err:
 	return ret;
 }
 
-int htc_send(struct htc_target *target, struct sk_buff *skb)
+int ath9k_htc_host_send(struct htc_target *target, struct sk_buff *skb)
 {
 	struct ath9k_htc_tx_ctl *tx_ctl;
 
@@ -312,23 +312,23 @@ int htc_send(struct htc_target *target, struct sk_buff *skb)
 	return htc_issue_send(target, skb, skb->len, 0, tx_ctl->epid);
 }
 
-int htc_send_epid(struct htc_target *target, struct sk_buff *skb,
+int ath9k_htc_host_send_epid(struct htc_target *target, struct sk_buff *skb,
 		  enum htc_endpoint_id epid)
 {
 	return htc_issue_send(target, skb, skb->len, 0, epid);
 }
 
-void htc_stop(struct htc_target *target)
+void ath9k_htc_host_stop(struct htc_target *target)
 {
 	target->hif->stop(target->hif_dev);
 }
 
-void htc_start(struct htc_target *target)
+void ath9k_htc_host_start(struct htc_target *target)
 {
 	target->hif->start(target->hif_dev);
 }
 
-void htc_sta_drain(struct htc_target *target, u8 idx)
+void ath9k_htc_host_sta_drain(struct htc_target *target, u8 idx)
 {
 	target->hif->sta_drain(target->hif_dev, idx);
 }

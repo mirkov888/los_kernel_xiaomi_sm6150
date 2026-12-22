@@ -202,16 +202,18 @@ struct htc_comp_msg {
 	__be16 msg_id;
 } __packed;
 
-int htc_init(struct htc_target *target);
-int htc_connect_service(struct htc_target *target,
+/* Mora: prefixed ath9k_htc_host_*; plain htc_* collides with
+ * qcacld-3.0/qca-wifi-host-cmn HTC layer (both built-in). */
+int ath9k_htc_host_init(struct htc_target *target);
+int ath9k_htc_host_connect_service(struct htc_target *target,
 			  struct htc_service_connreq *service_connreq,
 			  enum htc_endpoint_id *conn_rsp_eid);
-int htc_send(struct htc_target *target, struct sk_buff *skb);
-int htc_send_epid(struct htc_target *target, struct sk_buff *skb,
+int ath9k_htc_host_send(struct htc_target *target, struct sk_buff *skb);
+int ath9k_htc_host_send_epid(struct htc_target *target, struct sk_buff *skb,
 		  enum htc_endpoint_id epid);
-void htc_stop(struct htc_target *target);
-void htc_start(struct htc_target *target);
-void htc_sta_drain(struct htc_target *target, u8 idx);
+void ath9k_htc_host_stop(struct htc_target *target);
+void ath9k_htc_host_start(struct htc_target *target);
+void ath9k_htc_host_sta_drain(struct htc_target *target, u8 idx);
 
 void ath9k_htc_rx_msg(struct htc_target *htc_handle,
 		      struct sk_buff *skb, u32 len, u8 pipe_id);

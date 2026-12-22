@@ -381,7 +381,7 @@ int ath9k_htc_tx_start(struct ath9k_htc_priv *priv,
 				  sta_idx, vif_idx, slot);
 
 
-	return htc_send(priv->htc, skb);
+	return ath9k_htc_host_send(priv->htc, skb);
 }
 
 static inline bool __ath9k_htc_check_tx_aggr(struct ath9k_htc_priv *priv,
@@ -543,7 +543,7 @@ void ath9k_htc_tx_drain(struct ath9k_htc_priv *priv)
 	 * Ensure that all pending TX frames are flushed,
 	 * and that the TX completion/failed tasklets is killed.
 	 */
-	htc_stop(priv->htc);
+	ath9k_htc_host_stop(priv->htc);
 	tasklet_kill(&priv->wmi->wmi_event_tasklet);
 	tasklet_kill(&priv->tx_failed_tasklet);
 
