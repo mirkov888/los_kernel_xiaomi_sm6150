@@ -26,6 +26,11 @@
 #include "bolero-cdc-registers.h"
 #include "../msm-cdc-pinctrl.h"
 
+/* Mora audio paket 2: definisi di rx-macro.c (node
+ * /sys/kernel/mora/audio_mic_gain). */
+extern void mora_mic_reapply(struct snd_soc_codec *codec,
+			     unsigned int decimator);
+
 #define TX_MACRO_MAX_OFFSET 0x1000
 
 #define NUM_DECIMATORS 8
@@ -764,6 +769,7 @@ static int tx_macro_enable_dec(struct snd_soc_dapm_widget *w,
 		/* apply gain after decimator is enabled */
 		snd_soc_write(codec, tx_gain_ctl_reg,
 			      snd_soc_read(codec, tx_gain_ctl_reg));
+		mora_mic_reapply(codec, decimator);
 		if (tx_priv->bcs_enable) {
 			snd_soc_update_bits(codec, dec_cfg_reg,
 					0x01, 0x01);

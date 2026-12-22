@@ -395,10 +395,14 @@ struct rx_macro_priv {
 	struct mutex mora_lock;
 	int mora_hp_offset;
 	int mora_spk_offset;
+	int mora_mic_offset;
 	s8 mora_hp_base[2];
 	long mora_spk_base[2];
+	s8 mora_mic_base[2];
+	s8 mora_mic_last[2];
 	bool mora_hp_base_set;
 	bool mora_spk_base_set;
+	bool mora_mic_base_set;
 	u32 mora_last_rate;
 };
 
@@ -3697,6 +3701,63 @@ static int mora_apply_spk_gain(struct rx_macro_priv *rx_priv)
 
 static struct rx_macro_priv *mora_rx_priv;
 
+/* Mora audio paket 2: gain mikrofon persisten DEC0/DEC1.
+ * Register TX_DEC0/1 VOL_CTL stride 0x80 sama seperti RX
+ * (bolero-cdc-registers.h). DEC2..7 tidak disentuh: jalur
+ * echo/VA/headset tidak ikut berubah. Default 0 = persis
+ * perilaku paket 1. */
+static void mora_apply_mic_gain(struct rx_macro_priv *rx_priv)
+{
+	struct snd_soc_codec *codec = rx_priv->codec;
+	int i, val;
+
+	if (!codec)
+		return;
+	if (!rx_priv->mora_mic_base_set) {
+		for (i = 0; i < 2; i++)
+			rx_priv->mora_mic_base[i] =
+				(s8)snd_soc_read(codec,
+					BOLERO_CDC_TX0_TX_VOL_CTL +
+					i * RX_MACRO_RX_PATH_OFFSET);
+		rx_priv->mora_mic_base_set = true;
+	}
+	for (i = 0; i < 2; i++) {
+		val = clamp_t(int, rx_priv->mora_mic_base[i] +
+			      rx_priv->mora_mic_offset, -84, 40);
+		snd_soc_write(codec, BOLERO_CDC_TX0_TX_VOL_CTL +
+			      i * RX_MACRO_RX_PATH_OFFSET, val & 0xff);
+		rx_priv->mora_mic_last[i] = val;
+	}
+	if (!rx_priv->mora_mic_offset)
+		rx_priv->mora_mic_base_set = false;
+}
+
+/* Dipanggil tx-macro di DAPM POST_PMU decimator, sesudah
+ * driver menulis ulang gain. Bila nilai register bukan
+ * tulisan terakhir kita, HAL baru saja menulis baseline
+ * rute ini (rekaman vs panggilan beda): baseline mengikuti
+ * HAL, offset tetap ditambah di atasnya. */
+void mora_mic_reapply(struct snd_soc_codec *codec,
+		      unsigned int decimator)
+{
+	struct rx_macro_priv *rx_priv = mora_rx_priv;
+	s8 cur;
+
+	if (!rx_priv || !rx_priv->mora_mic_offset || decimator > 1)
+		return;
+	mutex_lock(&rx_priv->mora_lock);
+	if (rx_priv->mora_mic_base_set) {
+		cur = (s8)snd_soc_read(codec,
+			BOLERO_CDC_TX0_TX_VOL_CTL +
+			decimator * RX_MACRO_RX_PATH_OFFSET);
+		if (cur != rx_priv->mora_mic_last[decimator])
+			rx_priv->mora_mic_base[decimator] = cur;
+	}
+	mora_apply_mic_gain(rx_priv);
+	mutex_unlock(&rx_priv->mora_lock);
+}
+EXPORT_SYMBOL(mora_mic_reapply);
+
 static ssize_t mora_hp_gain_show(struct kobject *kobj,
 				 struct kobj_attribute *attr, char *buf)
 {
@@ -3761,6 +3822,33 @@ static ssize_t mora_spk_gain_store(struct kobject *kobj,
 	return ret ? ret : count;
 }
 
+static ssize_t mora_mic_gain_show(struct kobject *kobj,
+				  struct kobj_attribute *attr, char *buf)
+{
+	if (!mora_rx_priv)
+		return -ENODEV;
+	return scnprintf(buf, PAGE_SIZE, "%d\n",
+			 mora_rx_priv->mora_mic_offset);
+}
+
+static ssize_t mora_mic_gain_store(struct kobject *kobj,
+				   struct kobj_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct rx_macro_priv *rx_priv = mora_rx_priv;
+	int val;
+
+	if (!rx_priv)
+		return -ENODEV;
+	if (kstrtoint(buf, 10, &val) || val < -6 || val > 6)
+		return -EINVAL;
+	mutex_lock(&rx_priv->mora_lock);
+	rx_priv->mora_mic_offset = val;
+	mora_apply_mic_gain(rx_priv);
+	mutex_unlock(&rx_priv->mora_lock);
+	return count;
+}
+
 static ssize_t mora_rate_cur_show(struct kobject *kobj,
 				  struct kobj_attribute *attr, char *buf)
 {
@@ -3784,8 +3872,9 @@ static ssize_t mora_status_show(struct kobject *kobj,
 	if (!rx_priv)
 		return -ENODEV;
 	return scnprintf(buf, PAGE_SIZE,
-		"codec=WCD937x/BoleroRX hp_gain=%d spk_gain=%d rate_cur=%u rate_max=384000\n",
+		"codec=WCD937x/BoleroRX hp_gain=%d spk_gain=%d mic_gain=%d rate_cur=%u rate_max=384000\n",
 		rx_priv->mora_hp_offset, rx_priv->mora_spk_offset,
+		rx_priv->mora_mic_offset,
 		rx_priv->mora_last_rate);
 }
 
@@ -3793,6 +3882,8 @@ static struct kobj_attribute mora_hp_gain_attr =
 	__ATTR(audio_hp_gain, 0644, mora_hp_gain_show, mora_hp_gain_store);
 static struct kobj_attribute mora_spk_gain_attr =
 	__ATTR(audio_spk_gain, 0644, mora_spk_gain_show, mora_spk_gain_store);
+static struct kobj_attribute mora_mic_gain_attr =
+	__ATTR(audio_mic_gain, 0644, mora_mic_gain_show, mora_mic_gain_store);
 static struct kobj_attribute mora_rate_cur_attr =
 	__ATTR(audio_rate_cur, 0444, mora_rate_cur_show, NULL);
 static struct kobj_attribute mora_rate_max_attr =
@@ -3803,6 +3894,7 @@ static struct kobj_attribute mora_status_attr =
 static struct attribute *mora_attrs[] = {
 	&mora_hp_gain_attr.attr,
 	&mora_spk_gain_attr.attr,
+	&mora_mic_gain_attr.attr,
 	&mora_rate_cur_attr.attr,
 	&mora_rate_max_attr.attr,
 	&mora_status_attr.attr,
