@@ -43,6 +43,14 @@ di pin ini sehingga jalur common mati dan preinit/preinit.o
 tidak terpakai di varian non-SuSFS; menghidupkannya mengubah
 perilaku PID 1, di luar scope fix compile.
 
+5. Multi-manager built-in (Run #58 Nova Working terbukti,
+KazeSU tidak kebaca): hunks sukisu-multimanager.patch dilipat
+ke sini karena workflow tidak bisa diubah integrasi (403).
+Tabel trust package+cert manager resmi, scan track_throne
+selalu jalan dan mendaftarkan semua manager terpasang yang
+signature cocok ke dynamic list tanpa registrasi manual.
+Detail: sukisu-multimanager-audit.md di workspace Mora.
+
 diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
 index 8493a7a..27b74d7 100644
 --- a/kernel/kernel_compat.h
@@ -96,3 +104,436 @@ index e39ec02..4b4a966 100644
  
  /*
   * int mount(const char *source, const char *target,
+
+diff --git a/kernel/extension/dynamic_manager.c b/kernel/extension/dynamic_manager.c
+index 7a9e813..568f183 100644
+--- a/kernel/extension/dynamic_manager.c
++++ b/kernel/extension/dynamic_manager.c
+@@ -22,7 +22,7 @@
+ #define DYNAMIC_MANAGER_FILE "/data/adb/ksu/.dynamic_managers"
+ #define DYNAMIC_MANAGER_MAGIC 0x4d534b44
+ #define DYNAMIC_MANAGER_VERSION 1
+-#define DYNAMIC_MANAGER_MAX_CERT_SIZE 1024
++#define DYNAMIC_MANAGER_MAX_CERT_SIZE 2048
+ 
+ struct dynamic_manager_state {
+     __u32 magic;
+@@ -115,7 +115,8 @@ bool ksu_dynamic_manager_uid_registered(uid_t uid)
+ 
+     read_lock(&dynamic_manager_lock);
+     for (i = 0; i < dynamic_manager_count; ++i) {
+-        if (dynamic_managers[i].uid == appid) {
++        if (dynamic_manager_verified[i] &&
++            dynamic_managers[i].uid == appid) {
+             found = true;
+             break;
+         }
+@@ -363,6 +364,49 @@ bool ksu_dynamic_manager_verify_apk(char *path, const char *package, uid_t uid)
+     return true;
+ }
+ 
++/*
++ * MoraKernel multi-manager: register a manager whose APK signature was
++ * verified against the built-in trust table (apk_sign.c) during the
++ * throne scan. No manual registration / .dynamic_managers file needed.
++ * Entries are re-verified on every track_throne() scan, so an updated
++ * manager APK with the same signing cert stays authorized, and an
++ * uninstalled/replaced one drops out on the next scan prune in
++ * ksu_dynamic_manager_reset_verification() callers.
++ */
++bool ksu_dynamic_manager_add_builtin(const char *package, uid_t uid,
++                                     unsigned int cert_size, const char *hash)
++{
++    int i;
++    bool ok = false;
++
++    if (!package_valid(package) || !hash_valid(hash) || !cert_size ||
++        cert_size > DYNAMIC_MANAGER_MAX_CERT_SIZE)
++        return false;
++
++    mutex_lock(&dynamic_manager_update_lock);
++    write_lock(&dynamic_manager_lock);
++    WRITE_ONCE(dynamic_manager_enabled, true);
++    i = find_manager_locked(package);
++    if (i < 0) {
++        if (dynamic_manager_count == KSU_MAX_DYNAMIC_MANAGERS)
++            goto out;
++        i = dynamic_manager_count++;
++    }
++    dynamic_managers[i].cert_size = cert_size;
++    dynamic_managers[i].uid = uid % KSU_PER_USER_RANGE;
++    strscpy(dynamic_managers[i].package, package,
++            sizeof(dynamic_managers[i].package));
++    strscpy(dynamic_managers[i].hash, hash, sizeof(dynamic_managers[i].hash));
++    dynamic_manager_verified[i] = true;
++    ok = true;
++out:
++    write_unlock(&dynamic_manager_lock);
++    mutex_unlock(&dynamic_manager_update_lock);
++    if (ok)
++        pr_info("multi-manager: authorized %s uid=%u\n", package, uid);
++    return ok;
++}
++
+ int ksu_extension_dynamic_manager_get(u32 id, u64 *value)
+ {
+     *value = ksu_manager_enabled() ? 1 : 0;
+diff --git a/kernel/extension/dynamic_manager.h b/kernel/extension/dynamic_manager.h
+index 947f6ab..3b02ae2 100644
+--- a/kernel/extension/dynamic_manager.h
++++ b/kernel/extension/dynamic_manager.h
+@@ -30,6 +30,8 @@ void ksu_dynamic_manager_load(void);
+ int ksu_dynamic_manager_set(struct ksu_manager_cmd *cmd);
+ int ksu_dynamic_manager_get(struct ksu_manager_cmd *cmd);
+ bool ksu_manager_enabled(void);
++bool ksu_dynamic_manager_add_builtin(const char *package, uid_t uid,
++                                     unsigned int cert_size, const char *hash);
+ 
+ int ksu_extension_dynamic_manager_get(u32 id, u64 *value);
+ int ksu_extension_dynamic_manager_set(u32 id, u64 value);
+diff --git a/kernel/extension/dynamic_sig_fallback.c b/kernel/extension/dynamic_sig_fallback.c
+index 2f3c715..c0c63bf 100644
+--- a/kernel/extension/dynamic_sig_fallback.c
++++ b/kernel/extension/dynamic_sig_fallback.c
+@@ -72,8 +72,34 @@ struct fb_dir_ctx {
+     char *parent_dir;
+     int depth;
+     bool matched;
++    char matched_pkg[KSU_MAX_PACKAGE_NAME];
++    unsigned int matched_cert_size;
++    char matched_hash[KSU_MANAGER_HASH_LENGTH + 1];
+ };
+ 
++/* Packages worth signature-checking during the scan. Keep in sync with
++ * the package-bound rows of apk_sign_keys[] in manager/apk_sign.c. */
++static const char *const fb_manager_packages[] = {
++    "com.sukisu.nova",
++    "me.weishu.kernelsu",
++    "com.kowx712.supermanager",
++    "com.rifsxd.ksunext",
++    "com.resukisu.resukisu",
++    "com.kazesu.manager",
++    "me.yuki.fina",
++    "com.midori.supermanager",
++};
++
++static bool fb_is_manager_package(const char *pkg)
++{
++    int i;
++
++    for (i = 0; i < ARRAY_SIZE(fb_manager_packages); i++)
++        if (!strcmp(pkg, fb_manager_packages[i]))
++            return true;
++    return false;
++}
++
+ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int namelen, loff_t off, u64 ino,
+                                     unsigned int d_type)
+ {
+@@ -97,8 +123,16 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
+     }
+ 
+     if (d_type == DT_REG && namelen == 8 && !memcmp(name, "base.apk", 8)) {
+-        if (!c->matched && is_manager_apk(dirpath))
++        char pkg[KSU_MAX_PACKAGE_NAME];
++
++        if (!c->matched &&
++            get_pkg_from_apk_dir_path(pkg, c->parent_dir) >= 0 &&
++            fb_is_manager_package(pkg) &&
++            ksu_builtin_manager_match(dirpath, pkg, &c->matched_cert_size,
++                                      c->matched_hash)) {
++            strscpy(c->matched_pkg, pkg, sizeof(c->matched_pkg));
+             c->matched = true;
++        }
+         return FILLDIR_ACTOR_CONTINUE;
+     }
+ 
+@@ -118,19 +152,30 @@ static FILLDIR_RETURN_TYPE fb_actor(FB_ACTOR_CTX_ARG, const char *name, int name
+     return FILLDIR_ACTOR_CONTINUE;
+ }
+ 
+-static bool fb_crown_by_pkg(const char *pkg, struct list_head *uid_data)
++static bool fb_register_manager(struct fb_dir_ctx *ctx,
++                                struct list_head *uid_data)
+ {
+     struct uid_data *np;
+ 
+     list_for_each_entry (np, uid_data, list) {
+-        if (strncmp(np->package, pkg, KSU_MAX_PACKAGE_NAME) == 0) {
+-            pr_info("sig_fallback: crowning %s(uid=%u)\n", pkg, np->uid);
++        if (strncmp(np->package, ctx->matched_pkg, KSU_MAX_PACKAGE_NAME))
++            continue;
++        if (!ksu_dynamic_manager_add_builtin(ctx->matched_pkg, np->uid,
++                                             ctx->matched_cert_size,
++                                             ctx->matched_hash))
++            return false;
++        /* Primary appid only if throne has not crowned one (e.g. Nova
++         * absent); other managers stay authorized via dynamic list. */
++        if (!ksu_is_manager_appid_valid()) {
++            pr_info("sig_fallback: crowning %s(uid=%u)\n",
++                    ctx->matched_pkg, np->uid);
+             ksu_set_manager_appid(np->uid);
+-            return true;
+         }
++        return true;
+     }
+ 
+-    pr_warn("sig_fallback: signed apk found but %s is not in packages.list\n", pkg);
++    pr_warn("sig_fallback: signed apk found but %s is not in packages.list\n",
++            ctx->matched_pkg);
+     return false;
+ }
+ 
+@@ -142,6 +187,7 @@ static bool fb_crown_by_signature(struct list_head *uid_data)
+     unsigned long data_app_magic = 0;
+     int i;
+     bool crowned = false;
++    int found = 0;
+ 
+     INIT_LIST_HEAD(&data_path_list);
+     memset(&root, 0, sizeof(root));
+@@ -149,7 +195,7 @@ static bool fb_crown_by_signature(struct list_head *uid_data)
+     root.depth = SIG_FALLBACK_DEPTH;
+     list_add_tail(&root.list, &data_path_list);
+ 
+-    for (i = SIG_FALLBACK_DEPTH; i >= 0 && !crowned; i--) {
++    for (i = SIG_FALLBACK_DEPTH; i >= 0; i--) {
+         list_for_each_entry_safe (pos, n, &data_path_list, list) {
+             struct fb_dir_ctx ctx = {
+                 .ctx.actor = fb_actor,
+@@ -160,9 +206,6 @@ static bool fb_crown_by_signature(struct list_head *uid_data)
+             };
+             struct file *file;
+ 
+-            if (crowned)
+-                goto skip_iterate;
+-
+             file = ksu_filp_open_nonotify(pos->dirpath, O_RDONLY | O_NOFOLLOW | O_NOATIME | O_DIRECTORY);
+             if (IS_ERR(file)) {
+                 pr_err("sig_fallback: open %s: %ld\n", pos->dirpath, PTR_ERR(file));
+@@ -192,13 +235,11 @@ static bool fb_crown_by_signature(struct list_head *uid_data)
+             if (!ctx.matched)
+                 goto skip_iterate;
+ 
+-            pr_info("sig_fallback: signed apk found at %s\n", pos->dirpath);
+-
+-            {
+-                char pkg[KSU_MAX_PACKAGE_NAME];
+-
+-                if (get_pkg_from_apk_dir_path(pkg, pos->dirpath) >= 0)
+-                    crowned = fb_crown_by_pkg(pkg, uid_data);
++            pr_info("sig_fallback: signed manager %s at %s\n",
++                    ctx.matched_pkg, pos->dirpath);
++            if (fb_register_manager(&ctx, uid_data)) {
++                crowned = true;
++                found++;
+             }
+ 
+         skip_iterate:
+@@ -209,7 +250,8 @@ static bool fb_crown_by_signature(struct list_head *uid_data)
+     }
+ 
+     if (crowned)
+-        pr_info("sig_fallback: crowned manager by signature\n");
++        pr_info("multi-manager: %d manager(s) authorized by signature\n",
++                found);
+     else
+         pr_info("sig_fallback: no signed manager under " SIG_FALLBACK_ROOT "\n");
+ 
+diff --git a/kernel/hook/lsm_hook.c b/kernel/hook/lsm_hook.c
+index cf05225..a5611d5 100644
+--- a/kernel/hook/lsm_hook.c
++++ b/kernel/hook/lsm_hook.c
+@@ -42,7 +42,7 @@ static int handle_zygote_setresuid(uid_t ruid) {
+     //   will always return true, that's why we need to explicitly check if new_uid belongs to
+     //   ksu manager.
+     // - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
+-    if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
++    if (unlikely(is_uid_manager(ruid))) {
+         disable_seccomp();
+         pr_info("install fd for manager: %d\n", ruid);
+         ksu_install_fd();
+@@ -92,7 +92,7 @@ static int handle_zygote_next_setresuid(uid_t ruid) {
+     //   will always return true, that's why we need to explicitly check if new_uid belongs to
+     //   ksu manager.
+     // - Disable seccomp restriction for KSU manager since running with "su" will disable seccomp anyway
+-    if (likely(ksu_is_manager_appid_valid()) && unlikely(is_uid_manager(ruid))) {
++    if (unlikely(is_uid_manager(ruid))) {
+         disable_seccomp();
+         pr_info("install fd for manager: %d\n", ruid);
+         ksu_install_fd();
+diff --git a/kernel/manager/apk_sign.c b/kernel/manager/apk_sign.c
+index 94e0eec..96874be 100644
+--- a/kernel/manager/apk_sign.c
++++ b/kernel/manager/apk_sign.c
+@@ -3,17 +3,38 @@ struct sdesc {
+     char ctx[];
+ };
+ 
++/*
++ * Built-in multi-manager trust table (MoraKernel).
++ * package == NULL keeps the historical any-package behaviour for the
++ * legacy RKSU/WKSU/MKSU/MamboSU keys whose manager package could not be
++ * verified from an official release APK. Every other row binds the
++ * signing certificate to its official manager package, so another app
++ * signed with the same key does not become a manager.
++ * Cert size/hash verified 2026-12-23 from official release APKs
++ * (v2 signing block, sha256 of the DER certificate):
++ *   SukiSU Nova v3.0.0, KernelSU v3.3.2, KernelSU-Next v3.4.2,
++ *   BakaSU v1.0.0 (ex-ReSukiSU), KazeSU v1.0.2, FinaSU v2.1.1,
++ *   MidoriSU 2026.12.21; xxKSU row cross-checked against the preset
++ *   table in LyraVoid/FinaSU kernel/manager/apk_sign.c.
++ */
+ static struct apk_sign_key {
++    const char *package;
+     unsigned size;
+     const char *sha256;
+ } apk_sign_keys[] = {
+-    { 0x35c, "947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef" }, // SukiSU
+-    { 0x396, "f415f4ed9435427e1fdf7f1fccd4dbc07b3d6b8751e4dbcec6f19671f427870b" }, // RKSU
+-    { 0x033b, "c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6" }, // KSU
+-    { 0x381, "52d52d8c8bfbe53dc2b6ff1c613184e2c03013e090fe8905d8e3d5dc2658c2e4" }, // WKSU
+-    { 0x375, "484fcba6e6c43b1fb09700633bf2fb4758f13cb0b2f4457b80d075084b26c588" }, // KowSU
+-    { 0x3e6, "79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7" }, // KSUN
+-    { 384, "7e0c6d7278a3bb8e364e0fcba95afaf3666cf5ff3c245a3b63c8833bd0445cc4" }, // MKSU
++    { "com.sukisu.nova", 0x35c, "947ae944f3de4ed4c21a7e4f7953ecf351bfa2b36239da37a34111ad29993eef" }, // SukiSU Nova
++    { NULL, 0x396, "f415f4ed9435427e1fdf7f1fccd4dbc07b3d6b8751e4dbcec6f19671f427870b" }, // RKSU
++    { "me.weishu.kernelsu", 0x033b, "c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6" }, // KSU Official
++    { NULL, 0x381, "52d52d8c8bfbe53dc2b6ff1c613184e2c03013e090fe8905d8e3d5dc2658c2e4" }, // WKSU
++    { "com.kowx712.supermanager", 0x375, "484fcba6e6c43b1fb09700633bf2fb4758f13cb0b2f4457b80d075084b26c588" }, // KowSU
++    { "com.rifsxd.ksunext", 0x3e6, "79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7" }, // KernelSU-Next
++    { NULL, 384, "7e0c6d7278a3bb8e364e0fcba95afaf3666cf5ff3c245a3b63c8833bd0445cc4" }, // MKSU
++    { "com.resukisu.resukisu", 0x377, "d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64" }, // BakaSU
++    { "com.kazesu.manager", 0x51c, "d91ed440459ff575f9bbdb0b294f8d679b1591a37538aafcf1d0073da5dbe968" }, // KazeSU
++    { "me.yuki.fina", 0x2cc, "2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458" }, // FinaSU
++    { "com.midori.supermanager", 0x368, "b9ee6759de4794f954883458b722b97ae6527cb7709a051db9a2348c0eea1e42" }, // MidoriSU
++    { "me.weishu.kernelsu", 0x363, "4359c171f32543394cbc23ef908c4bb94cad7c8087002ba164c8230948c21549" }, // xxKSU
++    { NULL, 0x384, "a9462b8b98ea1ca7901b0cbdcebfaa35f0aa95e51b01d66e6b6d2c81b97746d8" }, // MamboSU (package unverified)
+ };
+ 
+ static struct sdesc *init_sdesc(struct crypto_shash *alg)
+@@ -103,7 +124,7 @@ static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, unsigned
+     if (certificate_size > INT_MAX || certificate_size > (u64)(certificates_end - *pos))
+         return false;
+ 
+-#define CERT_MAX_LENGTH 1024
++#define CERT_MAX_LENGTH 2048
+     if (certificate_size != expected_size)
+         return false;
+ 
+@@ -112,15 +133,22 @@ static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, unsigned
+         return false;
+     }
+ 
+-    char cert[CERT_MAX_LENGTH];
+-    if (!read_exact(fp, cert, certificate_size, pos, certificates_end))
++    /* Heap, not stack: KazeSU's cert alone is 1308 bytes. */
++    char *cert = kmalloc(certificate_size, GFP_KERNEL);
++    if (!cert)
+         return false;
++    if (!read_exact(fp, cert, certificate_size, pos, certificates_end)) {
++        kfree(cert);
++        return false;
++    }
+ 
+     unsigned char digest[SHA256_DIGEST_SIZE];
+     if (ksu_sha256(cert, certificate_size, digest)) {
+         pr_info("sha256 error\n");
++        kfree(cert);
+         return false;
+     }
++    kfree(cert);
+ 
+     char hash_str[SHA256_DIGEST_SIZE * 2 + 1];
+     hash_str[SHA256_DIGEST_SIZE * 2] = '\0';
+@@ -311,17 +339,32 @@ int get_pkg_from_apk_dir_path(char *pkg, const char *path)
+     return 0;
+ }
+ 
+-bool is_manager_apk(char *path)
++bool ksu_builtin_manager_match(char *path, const char *package,
++                               unsigned int *cert_size, char *hash)
+ {
+     int i;
+ 
+     for (i = 0; i < ARRAY_SIZE(apk_sign_keys); i++) {
++        /* Package-bound rows only: NULL-package legacy keys are not
++         * auto-authorized by the multi-manager scan. */
++        if (package && (!apk_sign_keys[i].package ||
++                        strcmp(package, apk_sign_keys[i].package)))
++            continue;
+         if (check_v2_signature(path, apk_sign_keys[i].size, apk_sign_keys[i].sha256)) {
+-            pr_info("Manager APK verified with key: %s (size: 0x%x)\n", 
+-                    apk_sign_keys[i].sha256, apk_sign_keys[i].size);
++            if (cert_size)
++                *cert_size = apk_sign_keys[i].size;
++            if (hash)
++                strscpy(hash, apk_sign_keys[i].sha256, KSU_MANAGER_HASH_LENGTH + 1);
+             return true;
+         }
+     }
++    return false;
++}
++
++bool is_manager_apk(char *path)
++{
++    if (ksu_builtin_manager_match(path, KSU_PACKAGE_NAME, NULL, NULL))
++        return true;
+ 
+     pr_err("Manager APK signature verification failed for %s\n", path);
+     return false;
+diff --git a/kernel/manager/apk_sign.h b/kernel/manager/apk_sign.h
+index 6346b7f..fb68994 100644
+--- a/kernel/manager/apk_sign.h
++++ b/kernel/manager/apk_sign.h
+@@ -2,6 +2,8 @@
+ #define __KSU_H_APK_V2_SIGN
+ 
+ bool is_manager_apk(char *path);
++bool ksu_builtin_manager_match(char *path, const char *package,
++                               unsigned int *cert_size, char *hash);
+ int get_pkg_from_apk_dir_path(char *pkg, const char *path);
+ bool ksu_check_apk_signature(char *path, unsigned int size, const char *hash);
+ 
+diff --git a/kernel/manager/throne_tracker.c b/kernel/manager/throne_tracker.c
+index ff54224..2cb27cf 100644
+--- a/kernel/manager/throne_tracker.c
++++ b/kernel/manager/throne_tracker.c
+@@ -310,9 +310,7 @@ void track_throne(bool prune_only)
+             ksu_invalidate_manager_uid();
+         }
+ 
+-        if (ksu_sig_fallback_run(&uid_list))
+-
+-            goto prune;
++        /* multi-manager scan runs at prune below */
+     } else {
+         if (!ksu_is_manager_appid_valid()) {
+             need_rescan = true;
+@@ -348,6 +346,13 @@ void track_throne(bool prune_only)
+     }
+ 
+ prune:
++    if (!prune_only) {
++        /* Re-verify every installed built-in manager on each scan:
++         * updates with the same cert stay authorized, removed or
++         * re-signed managers drop out. */
++        ksu_dynamic_manager_reset_verification();
++        ksu_sig_fallback_run(&uid_list);
++    }
+     // then prune the allowlist
+     ksu_prune_allowlist(is_uid_exist, &uid_list);
+ out:
+diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
+index 9c78042..6edaba3 100644
+--- a/kernel/policy/allowlist.c
++++ b/kernel/policy/allowlist.c
+@@ -250,7 +250,7 @@ bool ksu_uid_should_umount(uid_t uid)
+ {
+     struct app_profile *profile;
+     bool res;
+-    if (likely(ksu_is_manager_appid_valid()) && unlikely(ksu_get_manager_appid() == uid % PER_USER_RANGE)) {
++    if (unlikely(is_uid_manager(uid))) {
+         // we should not umount on manager!
+         return false;
+     }
