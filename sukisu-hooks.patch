@@ -1,0 +1,37 @@
+Mora Kernel varian SukiSU Nova: call site supercall reboot.
+
+Tree sweet2 sudah punya ksu_handle_execveat (fs/exec.c),
+ksu_handle_faccessat (fs/open.c), ksu_handle_stat (fs/stat.c)
+dengan signature const char __user ** yang cocok dengan cabang
+non-SuSFS feature/sucompat.c Nova builtin 4bec532. Yang belum
+ada: ksu_handle_sys_reboot (kernel/reboot.c), jalur supercall
+manager (magic KSU_INSTALL_MAGIC1) sekaligus preinit fd.
+Tanpa ini manager Nova tidak bisa bicara ke kernel.
+Terjaga CONFIG_KSU && !CONFIG_KSU_SUSFS, pola sama
+kazesu-hooks.patch yang terbukti di Run #37-#56.
+
+diff --git a/kernel/reboot.c b/kernel/reboot.c
+--- a/kernel/reboot.c
++++ b/kernel/reboot.c
+@@ -277,6 +277,10 @@ static DEFINE_MUTEX(reboot_mutex);
+  *
+  * reboot doesn't sync: do that yourself before calling this.
+  */
++#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_SUSFS)
++extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
++#endif
++
+ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+ 		void __user *, arg)
+ {
+@@ -284,6 +288,10 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
+ 	char buffer[256];
+ 	int ret = 0;
+ 
++#if defined(CONFIG_KSU) && !defined(CONFIG_KSU_SUSFS)
++	ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
++#endif
++
+ 	/* We only trust the superuser with rebooting the system. */
+ 	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
+ 		return -EPERM;

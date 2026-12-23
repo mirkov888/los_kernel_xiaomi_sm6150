@@ -1,0 +1,23 @@
+Mora Kernel varian SukiSU Nova: compat 4.14 batch pertama.
+
+kernel/kernel_compat.h mendefinisikan KSU_CAN_USE_KPM untuk
+>=4.4, padahal komentarnya sendiri bilang KPM hanya didukung
+5.10+. Di tree sweet2 4.14, extension/kpm/compact.c dan
+super_access.c include <linux/set_memory.h> yang menarik
+<asm/set_memory.h> yang tidak ada di arm64 4.14, jadi compile
+gagal walau CONFIG_KPM mati. Naikkan threshold KPM ke >=5.10
+sejajar KSU_CAN_USE_CPU_SPOOF. Diterapkan workflow di dalam
+clone SukiSU-Nova (git -C SukiSU-Nova apply), bukan di tree.
+
+diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
+--- a/kernel/kernel_compat.h
++++ b/kernel/kernel_compat.h
+@@ -278,7 +278,7 @@
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ #define KSU_CAN_USE_CPU_SPOOF
+ #endif
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ #define KSU_CAN_USE_KPM
+ #endif
+ 
