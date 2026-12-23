@@ -9,6 +9,7 @@ on:
         options:
           - ksu-next
           - kazesu
+          - sukisu
           - finasu
           - diagnostik
           - mora-nodtbo
@@ -39,6 +40,9 @@ jobs:
           if [ "$VARIANT" = "kazesu" ]; then
             echo "ZIP_PREFIX=MoraKernel-KazeSU-sweet2" >> "$GITHUB_ENV"
             echo "KERNEL_STRING=Mora Kernel KazeSU for sweet2 (Redmi Note 12 Pro 4G)" >> "$GITHUB_ENV"
+          elif [ "$VARIANT" = "sukisu" ]; then
+            echo "ZIP_PREFIX=MoraKernel-SukiSU-sweet2" >> "$GITHUB_ENV"
+            echo "KERNEL_STRING=Mora Kernel SukiSU Nova UAPI6 for sweet2 (Redmi Note 12 Pro 4G)" >> "$GITHUB_ENV"
           elif [ "$VARIANT" = "finasu" ]; then
             echo "ZIP_PREFIX=MoraKernel-FinaSU-sweet2" >> "$GITHUB_ENV"
             echo "KERNEL_STRING=Mora Kernel FinaSU for sweet2 (Redmi Note 12 Pro 4G)" >> "$GITHUB_ENV"
@@ -90,6 +94,27 @@ jobs:
           git apply kazesu-hooks.patch
           grep -rn 'ksu_handle_newfstat_ret\|ksu_handle_fstat64_ret\|ksu_handle_sys_reboot' fs/stat.c kernel/reboot.c | head
 
+      - name: Integrate SukiSU Nova UAPI6 (variant sukisu only)
+        if: env.VARIANT == 'sukisu'
+        run: |
+          test -f sukisu.config || { echo "::error::sukisu.config tidak ada di root repo."; exit 1; }
+          test -f sukisu-hooks.patch || { echo "::error::sukisu-hooks.patch tidak ada di root repo."; exit 1; }
+          test -f sukisu-compat.patch || { echo "::error::sukisu-compat.patch tidak ada di root repo."; exit 1; }
+          grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
+          grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          rm -rf drivers/kernelsu
+          git clone --branch builtin https://github.com/SukiSU-Nova/SukiSU-Nova.git SukiSU-Nova
+          git -C SukiSU-Nova checkout 4bec532dd447e2852aa8932afa768255350c103a
+          test "$(git -C SukiSU-Nova rev-parse HEAD)" = "4bec532dd447e2852aa8932afa768255350c103a"
+          grep -q 'KERNEL_SU_UAPI_VERSION, 6' SukiSU-Nova/uapi/supercall.h || { echo "::error::UAPI bukan 6, build dibatalkan."; exit 1; }
+          git -C SukiSU-Nova apply --check ../sukisu-compat.patch
+          git -C SukiSU-Nova apply ../sukisu-compat.patch
+          ln -s ../SukiSU-Nova/kernel drivers/kernelsu
+          test -e drivers/kernelsu/Kconfig
+          git apply --check sukisu-hooks.patch
+          git apply sukisu-hooks.patch
+          grep -n 'ksu_handle_sys_reboot' kernel/reboot.c | head
+
       - name: Integrate FinaSU (variant finasu only)
         if: env.VARIANT == 'finasu'
         run: |
@@ -137,6 +162,11 @@ jobs:
             scripts/kconfig/merge_config.sh -m -O out out/.config kazesu.config
             make O=out ARCH=arm64 olddefconfig
           fi
+          if [ "$VARIANT" = "sukisu" ]; then
+            echo "Menerapkan sukisu.config..."
+            scripts/kconfig/merge_config.sh -m -O out out/.config sukisu.config
+            make O=out ARCH=arm64 olddefconfig
+          fi
           if [ "$VARIANT" = "finasu" ]; then
             echo "Menerapkan finasu.config..."
             scripts/kconfig/merge_config.sh -m -O out out/.config finasu.config
@@ -167,6 +197,19 @@ jobs:
               echo "::error::CONFIG_KSU_TAMPER_SYSCALL_TABLE=y masih aktif."
               exit 1
             fi
+          elif [ "$VARIANT" = "sukisu" ]; then
+            if grep -qx 'CONFIG_KSU_SUSFS=y' out/.config; then
+              echo "::error::CONFIG_KSU_SUSFS=y aktif di varian sukisu, signature hook mismatch tree 4.14."
+              exit 1
+            fi
+            if grep -qx 'CONFIG_KPM=y' out/.config; then
+              echo "::error::CONFIG_KPM=y aktif di varian sukisu, set_memory.h tidak ada di arm64 4.14."
+              exit 1
+            fi
+            grep -qx 'CONFIG_KPROBES=y' out/.config || {
+              echo "::error::CONFIG_KPROBES=y wajib untuk SukiSU Nova."
+              exit 1
+            }
           elif [ "$VARIANT" = "finasu" ]; then
             grep -qx 'CONFIG_KSU_HOOK_TRACEPOINT=y' out/.config || {
               echo "::error::Varian finasu harus backend tracepoint."
@@ -208,7 +251,7 @@ jobs:
           if [ "$VARIANT" = "finasu" ]; then
             EXTRA_MAKE_ARGS="KSU_EXPECTED_SIZE=0x2cc KSU_EXPECTED_HASH=2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458"
           fi
-          if [ "$VARIANT" = "kazesu" ]; then
+          if [ "$VARIANT" = "kazesu" ] || [ "$VARIANT" = "sukisu" ]; then
             make O=out ARCH=arm64 headers_install
             test -f out/usr/include/linux/unistd.h
           fi
@@ -236,7 +279,7 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/MiDoNaSR545/Anykernel3 AnyKernel3
           cp out/arch/arm64/boot/Image.gz AnyKernel3/Image.gz
-          if [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "mora-nodtbo" ] || [ "$VARIANT" = "diagnostik-nodtb" ] || [ "$VARIANT" = "finasu" ] || [ "$VARIANT" = "kazesu" ]; then
+          if [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "mora-nodtbo" ] || [ "$VARIANT" = "diagnostik-nodtb" ] || [ "$VARIANT" = "finasu" ] || [ "$VARIANT" = "kazesu" ] || [ "$VARIANT" = "sukisu" ]; then
             rm -f AnyKernel3/dtbo.img
             echo "Varian $VARIANT: dtbo.img sengaja tidak dikemas."
           else
@@ -257,7 +300,7 @@ jobs:
           sha256sum ${ZIP_PREFIX}-*.zip
           echo "Isi zip:"
           unzip -l ${ZIP_PREFIX}-*.zip | grep -E 'Image|dtb' || true
-          if { [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "mora-nodtbo" ] || [ "$VARIANT" = "diagnostik-nodtb" ] || [ "$VARIANT" = "finasu" ] || [ "$VARIANT" = "kazesu" ]; } && unzip -l ${ZIP_PREFIX}-*.zip | grep -q 'dtbo\.img'; then
+          if { [ "$VARIANT" = "diagnostik" ] || [ "$VARIANT" = "mora-nodtbo" ] || [ "$VARIANT" = "diagnostik-nodtb" ] || [ "$VARIANT" = "finasu" ] || [ "$VARIANT" = "kazesu" ] || [ "$VARIANT" = "sukisu" ]; } && unzip -l ${ZIP_PREFIX}-*.zip | grep -q 'dtbo\.img'; then
             echo "::error::dtbo.img masih ada di zip varian tanpa dtbo."
             exit 1
           fi
