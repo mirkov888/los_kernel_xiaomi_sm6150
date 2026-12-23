@@ -1,18 +1,53 @@
-Mora Kernel varian SukiSU Nova: compat 4.14 batch pertama.
+Mora Kernel varian SukiSU Nova: compat 4.14 batch 1+2.
 
-kernel/kernel_compat.h mendefinisikan KSU_CAN_USE_KPM untuk
->=4.4, padahal komentarnya sendiri bilang KPM hanya didukung
-5.10+. Di tree sweet2 4.14, extension/kpm/compact.c dan
-super_access.c include <linux/set_memory.h> yang menarik
+Diterapkan workflow di dalam clone SukiSU-Nova pin 4bec532
+(git -C SukiSU-Nova apply), bukan di tree sweet2.
+
+1. KPM: kernel/kernel_compat.h mendefinisikan KSU_CAN_USE_KPM
+untuk >=4.4, padahal komentarnya sendiri bilang KPM hanya
+didukung 5.10+. Di tree sweet2 4.14, extension/kpm/compact.c
+dan super_access.c include <linux/set_memory.h> yang menarik
 <asm/set_memory.h> yang tidak ada di arm64 4.14, jadi compile
 gagal walau CONFIG_KPM mati. Naikkan threshold KPM ke >=5.10
-sejajar KSU_CAN_USE_CPU_SPOOF. Diterapkan workflow di dalam
-clone SukiSU-Nova (git -C SukiSU-Nova apply), bukan di tree.
+sejajar KSU_CAN_USE_CPU_SPOOF.
+
+2. static_call (Run #57, error fatal pertama): kernel_includes.h
+include <linux/static_call.h> tanpa guard; header itu baru ada
+di 5.10+, tidak ada di 4.14, dan tidak ada satu pun pemakai
+static_call di komponen ini. Guard >=5.10.
+
+3. ksys_close (Run #57): preinit/preinit.c cabang <5.11 memakai
+ksys_close yang tidak ada di 4.14 (baru muncul bersama
+close_fd di 5.11). Tree sweet2 include/linux/syscalls.h
+mendeklarasikan sys_close, dan file ini sudah include header
+itu. Pakai sys_close.
+
+4. linux/mount.h runner (Run #57): preinit runner nolibc
+sys/mount.h include <linux/mount.h> userspace, yang baru ada
+di uapi kernel baru; headers_install 4.14 tidak
+menyediakannya (turunannya blob.S incbin runner.elf gagal).
+Flag MS_* di 4.14 ada di uapi/linux/fs.h, yang sesudah
+headers_install terpasang sebagai <linux/fs.h> dan sudah
+di-include sys.h nolibc. Ganti ke <linux/fs.h>.
+
+Audit batch (bukan satu run per error): seluruh include dan
+simbol modern komponen dicek terhadap tree 4.14 sweet2
+(FMODE_NONOTIFY, sys_close, __close_fd, shmem_file_setup,
+user_arg_ptr definisi sendiri di runtime/ksud.h cocok layout
+fs/exec.c 4.14, selinux_state/current_sid/selinux_inode ada,
+type_val_to_struct_array flex_array, put_seccomp_filter +
+filter_count ada, seq_has_overflowed, dentry_path_raw,
+security_add_hooks 3 argumen). Preinit common sengaja TIDAK
+dihidupkan: KSU_CAN_USE_JUMP_LABEL tidak pernah didefinisikan
+di pin ini sehingga jalur common mati dan preinit/preinit.o
+tidak terpakai di varian non-SuSFS; menghidupkannya mengubah
+perilaku PID 1, di luar scope fix compile.
 
 diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
+index 8493a7a..27b74d7 100644
 --- a/kernel/kernel_compat.h
 +++ b/kernel/kernel_compat.h
-@@ -278,7 +278,7 @@
+@@ -277,7 +277,7 @@ __weak void groups_sort(struct group_info *group_info)
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
  #define KSU_CAN_USE_CPU_SPOOF
  #endif
@@ -21,3 +56,43 @@ diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
  #define KSU_CAN_USE_KPM
  #endif
  
+diff --git a/kernel/kernel_includes.h b/kernel/kernel_includes.h
+index 422fde3..a5168fa 100644
+--- a/kernel/kernel_includes.h
++++ b/kernel/kernel_includes.h
+@@ -73,7 +73,9 @@
+ #include <linux/vmalloc.h>
+ #include <linux/tty.h>
+ #include <linux/kref.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ #include <linux/static_call.h>
++#endif
+ #include "arch.h"
+ #ifdef CONFIG_KSU_SUSFS
+ #include <linux/susfs.h>
+diff --git a/kernel/preinit/preinit.c b/kernel/preinit/preinit.c
+index 46a40fa..920a6bb 100644
+--- a/kernel/preinit/preinit.c
++++ b/kernel/preinit/preinit.c
+@@ -22,7 +22,7 @@
+ #include <linux/fdtable.h>
+ #define ksu_close_fd_compat(fd) close_fd(fd)
+ #else
+-#define ksu_close_fd_compat(fd) ksys_close(fd)
++#define ksu_close_fd_compat(fd) sys_close(fd)
+ #endif
+ 
+ #define INIT_PATH "/system/bin/init"
+diff --git a/kernel/preinit/runner/nolibc/sys/mount.h b/kernel/preinit/runner/nolibc/sys/mount.h
+index e39ec02..4b4a966 100644
+--- a/kernel/preinit/runner/nolibc/sys/mount.h
++++ b/kernel/preinit/runner/nolibc/sys/mount.h
+@@ -12,7 +12,7 @@
+ 
+ #include "../sys.h"
+ 
+-#include <linux/mount.h>
++#include <linux/fs.h>
+ 
+ /*
+  * int mount(const char *source, const char *target,
