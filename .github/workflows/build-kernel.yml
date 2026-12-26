@@ -198,10 +198,16 @@ jobs:
               exit 1
             fi
           elif [ "$VARIANT" = "sukisu" ]; then
-            if grep -qx 'CONFIG_KSU_SUSFS=y' out/.config; then
-              echo "::error::CONFIG_KSU_SUSFS=y aktif di varian sukisu, signature hook mismatch tree 4.14."
+            grep -qx 'CONFIG_KSU_SUSFS=y' out/.config || {
+              echo "::error::CONFIG_KSU_SUSFS=y wajib di varian sukisu (SuSFS S1 core, signature sudah dipatch compat seksi 6)."
               exit 1
-            fi
+            }
+            for sub in SUS_PATH SUS_MOUNT SUS_KSTAT TRY_UMOUNT SPOOF_UNAME SPOOF_CMDLINE_OR_BOOTCONFIG OPEN_REDIRECT SUS_MAP PRIORITY_UID_FILTER; do
+              if grep -qx "CONFIG_KSU_SUSFS_${sub}=y" out/.config; then
+                echo "::error::CONFIG_KSU_SUSFS_${sub}=y aktif, S1 core only semua subfitur harus mati."
+                exit 1
+              fi
+            done
             if grep -qx 'CONFIG_KPM=y' out/.config; then
               echo "::error::CONFIG_KPM=y aktif di varian sukisu, set_memory.h tidak ada di arm64 4.14."
               exit 1
