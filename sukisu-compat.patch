@@ -51,6 +51,20 @@ selalu jalan dan mendaftarkan semua manager terpasang yang
 signature cocok ke dynamic list tanpa registrasi manual.
 Detail: sukisu-multimanager-audit.md di workspace Mora.
 
+
+6. SuSFS S1 core only (2026-12-26): CONFIG_KSU_SUSFS=y, semua
+subfitur mati. Cabang CONFIG_KSU_SUSFS Nova di sucompat/lsm/
+ksud-execveat/kernel_umount/adb_root/sulog/sepolicy TIDAK
+dipakai di tree 4.14 ini: (a) sucompat filename** vs callsite
+tree const char __user ** = panic path; (b) tidak ada caller
+ksu_handle_setresuid di tree; (c) susfs_set_current_proc_no_su,
+susfs_ends_with, susfs_add_sus_* tidak ada di core v2.2.0 tree.
+Guard cabang itu dipaksa ke jalur non-SuSFS yang terbukti
+Run #58-#61. Yang aktif dari SuSFS: susfs_init core v2.2.0,
+dispatch command susfs (show version/variant/features, log,
+avc spoof), selinux sid batch. Subfitur S2-S4 wajib audit
+ulang guard ini satu-satu, jangan asal balikin.
+
 diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
 index 8493a7a..27b74d7 100644
 --- a/kernel/kernel_compat.h
@@ -537,3 +551,171 @@ index 9c78042..6edaba3 100644
          // we should not umount on manager!
          return false;
      }
+diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
+--- a/kernel/feature/sucompat.c
++++ b/kernel/feature/sucompat.c
+@@ -39,7 +39,7 @@
+ }
+ 
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1: tree 4.14 callsite const char __user **, cabang filename** = panic; pakai jalur non-SuSFS terbukti Run #61 */
+ /*
+  * return 0 -> No further checks should be required afterwards
+  * return non-zero -> Further checks should be continued afterwards
+diff --git a/kernel/feature/sucompat.h b/kernel/feature/sucompat.h
+--- a/kernel/feature/sucompat.h
++++ b/kernel/feature/sucompat.h
+@@ -5,7 +5,7 @@
+ 
+ extern bool ksu_su_compat_enabled;
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1: signature user-pointer, lihat sucompat.c */
+ int ksu_handle_faccessat(int *dfd, struct filename **filename, int *mode, int *__unused_flags);
+ int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);
+ int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
+diff --git a/kernel/hook/lsm_hook.c b/kernel/hook/lsm_hook.c
+--- a/kernel/hook/lsm_hook.c
++++ b/kernel/hook/lsm_hook.c
+@@ -16,7 +16,7 @@
+ }
+ #endif
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1: tidak ada caller ksu_handle_setresuid di tree + susfs_set_current_proc_no_su tidak ada di core v2.2.0; pakai task_fix_setuid terbukti */
+ extern u32 susfs_zygote_sid;
+ extern u32 susfs_zygote_next_sid;
+ extern void disable_seccomp(void);
+@@ -180,7 +180,7 @@
+     defined(CONFIG_KSU_ALLOWLIST_WORKAROUND)
+     LSM_HOOK_INIT(key_permission, ksu_key_permission),
+ #endif
+-#ifndef CONFIG_KSU_SUSFS
++#if 1 /* Mora S1: daftarkan ksu_task_fix_setuid terbukti */
+     LSM_HOOK_INIT(task_fix_setuid, ksu_task_fix_setuid),
+ #endif
+     LSM_HOOK_INIT(file_permission, ksu_mount_hide_file_permission),
+diff --git a/kernel/runtime/ksud.c b/kernel/runtime/ksud.c
+--- a/kernel/runtime/ksud.c
++++ b/kernel/runtime/ksud.c
+@@ -164,7 +164,7 @@
+     return false;
+ }
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1: execveat_ksud non-SuSFS terbukti (escape ksud init + stop hook) */
+ extern int ksu_handle_execveat_init(struct filename *filename, struct user_arg_ptr *argv_user, struct user_arg_ptr *envp_user);
+ 
+ // IMPORTANT NOTE: the call from execve_handler_pre WON'T provided correct value for envp and flags in GKI version
+diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c
+--- a/kernel/feature/kernel_umount.c
++++ b/kernel/feature/kernel_umount.c
+@@ -67,7 +67,7 @@
+         return 0;
+     }
+ 
+-#ifndef CONFIG_KSU_SUSFS
++#if 1 /* Mora S1: filter zygote/appuid terbukti, caller-nya task_fix_setuid */
+     // 1. Normal app: zygote -> appuid
+     // 2. Isolated process forked from zygote: zygote -> isolated_process
+     // 3. App zygote forked from zygote: zygote -> appuid
+diff --git a/kernel/feature/adb_root.c b/kernel/feature/adb_root.c
+--- a/kernel/feature/adb_root.c
++++ b/kernel/feature/adb_root.c
+@@ -4,7 +4,7 @@
+ bool ksu_adb_root __read_mostly = false;
+ #endif
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1: susfs_ends_with tidak ada di core v2.2.0; jalur non-SuSFS terbukti */
+ static inline long is_exec_adbd(const char *filename)
+ {
+     if (strstr(filename, "adbd"))
+@@ -49,7 +49,7 @@
+     return ret;
+ }
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1: setup_ld_preload non-SuSFS terbukti */
+ static long setup_ld_preload(void ***envp_user_ptr)
+ //static long setup_ld_preload(struct pt_regs *regs)
+ {
+diff --git a/kernel/sulog/event.c b/kernel/sulog/event.c
+--- a/kernel/sulog/event.c
++++ b/kernel/sulog/event.c
+@@ -17,7 +17,7 @@
+     __u32 euid;
+ };
+ 
+-#ifndef CONFIG_KSU_SUSFS
++#if 1 /* Mora S1: sulog non-SuSFS, cocok sucompat user-pointer */
+ static const char __user *ksu_sulog_get_user_arg_ptr(struct user_arg_ptr argv, int nr)
+ {
+     const char __user *native;
+@@ -90,7 +90,7 @@
+     return ret + 1;
+ }
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1 */
+ static __u32 ksu_sulog_copy_filename_kernel(const char *filename, char *dst, __u32 dst_len)
+ {
+     long ret;
+@@ -371,7 +371,7 @@
+     struct ksu_sulog_pending_event *pending;
+     struct ksu_sulog_event *event;
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1 */
+     pending = ksu_sulog_capture(KSU_SULOG_EVENT_IOCTL_GRANT_ROOT, NULL, user_arg_null_ptr(), gfp);
+ #else
+     pending = ksu_sulog_capture(KSU_SULOG_EVENT_IOCTL_GRANT_ROOT, NULL, *user_arg_null_ptr(), gfp);
+@@ -403,7 +403,7 @@
+     kfree(pending);
+ }
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1 */
+ struct ksu_sulog_pending_event *ksu_sulog_capture_sucompat(const char *filename,
+                                                            struct user_arg_ptr *argv_user, gfp_t gfp)
+ {
+diff --git a/kernel/sulog/event.h b/kernel/sulog/event.h
+--- a/kernel/sulog/event.h
++++ b/kernel/sulog/event.h
+@@ -7,7 +7,7 @@
+ int ksu_sulog_events_init(void);
+ void ksu_sulog_events_exit(void);
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1 */
+ struct ksu_sulog_pending_event *ksu_sulog_capture_sucompat(const char *filename,
+                                                            struct user_arg_ptr *argv_user, gfp_t gfp);
+ #else
+diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
+--- a/kernel/selinux/sepolicy.c
++++ b/kernel/selinux/sepolicy.c
+@@ -1,4 +1,4 @@
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1: susfs_add_sus_* tidak ada di core v2.2.0 tree */
+ extern int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u16 type, u32 orig_avd_allowed);
+ extern int susfs_add_sus_type(const char *secctx, u32 type_value);
+ #endif // #ifdef CONFIG_KSU_SUSFS
+@@ -330,7 +330,7 @@
+                 return false;
+         }
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1 */
+         susfs_add_sus_avd_allowed_by_type(src->value, tgt->value, cls->value, node->datum.u.data);
+ #endif // #ifdef CONFIG_KSU_SUSFS
+ 
+@@ -757,7 +757,7 @@
+         ebitmap_set_bit(&db->role_val_to_struct[i]->types, value - 1, 1);
+     }
+ 
+-#ifdef CONFIG_KSU_SUSFS
++#if 0 /* Mora S1 */
+     susfs_add_sus_type(type_name, type->value);
+ #endif // #ifdef CONFIG_KSU_SUSFS
+     return true;
