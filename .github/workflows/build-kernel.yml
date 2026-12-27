@@ -199,12 +199,18 @@ jobs:
             fi
           elif [ "$VARIANT" = "sukisu" ]; then
             grep -qx 'CONFIG_KSU_SUSFS=y' out/.config || {
-              echo "::error::CONFIG_KSU_SUSFS=y wajib di varian sukisu (SuSFS S1 core, signature sudah dipatch compat seksi 6)."
+              echo "::error::CONFIG_KSU_SUSFS=y wajib di varian sukisu (SuSFS S2 SUS_PATH+SUS_MOUNT, signature sudah dipatch compat seksi 6)."
               exit 1
             }
-            for sub in SUS_PATH SUS_MOUNT SUS_KSTAT TRY_UMOUNT SPOOF_UNAME SPOOF_CMDLINE_OR_BOOTCONFIG OPEN_REDIRECT SUS_MAP PRIORITY_UID_FILTER; do
+            for sub in SUS_PATH SUS_MOUNT; do
+              grep -qx "CONFIG_KSU_SUSFS_${sub}=y" out/.config || {
+                echo "::error::CONFIG_KSU_SUSFS_${sub}=y wajib di varian sukisu (SuSFS S2 SUS_PATH+SUS_MOUNT)."
+                exit 1
+              }
+            done
+            for sub in SUS_KSTAT TRY_UMOUNT SPOOF_UNAME SPOOF_CMDLINE_OR_BOOTCONFIG OPEN_REDIRECT SUS_MAP PRIORITY_UID_FILTER; do
               if grep -qx "CONFIG_KSU_SUSFS_${sub}=y" out/.config; then
-                echo "::error::CONFIG_KSU_SUSFS_${sub}=y aktif, S1 core only semua subfitur harus mati."
+                echo "::error::CONFIG_KSU_SUSFS_${sub}=y aktif, S2 hanya SUS_PATH+SUS_MOUNT, subfitur lain harus mati."
                 exit 1
               fi
             done
