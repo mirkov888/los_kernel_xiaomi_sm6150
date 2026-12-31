@@ -327,8 +327,11 @@ jobs:
           name: ${{ env.ZIP_PREFIX }}-${{ env.BUILD_TIME }}
           path: ${{ env.ZIP_PREFIX }}-*.zip
 
+          retention-days: 2
       - name: Upload final config
         uses: actions/upload-artifact@v5
         with:
           name: mora-defconfig-${{ env.VARIANT }}-${{ env.BUILD_TIME }}
           path: out/mora-defconfig.txt
+
+          retention-days: 2
