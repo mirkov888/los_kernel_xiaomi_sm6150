@@ -230,6 +230,7 @@ jobs:
       with:
         name: configs-${{ env.BUILD_TIME }}
         path: out/sweet_defconfig.txt
+        retention-days: 2
 
     - name: 📂 Clone AnyKernel3 & Zip
       shell: bash
@@ -257,3 +258,4 @@ jobs:
       with:
         name: Reforge-${{ github.ref_name }}-${{ env.BUILD_TIME }}
         path: Reforge-${{ github.ref_name }}-${{ env.BUILD_TIME }}.zip
+        retention-days: 2
